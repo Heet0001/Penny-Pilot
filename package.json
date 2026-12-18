@@ -1,11 +1,14 @@
 {
   "name": "penny-pilot-backend",
   "version": "1.0.0",
-  "description": "",
+  "description": "Penny Pilot — personal & small-business finance manager (Express + MySQL)",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test",
+    "db:setup": "node scripts/setup-db.js",
+    "db:seed": "node scripts/seed_demo_data.js"
   },
   "keywords": [],
   "author": "",
@@ -13,15 +16,14 @@
   "type": "module",
   "dependencies": {
     "bcrypt": "^6.0.0",
-    "body-parser": "^1.20.3",
-    "chart.js": "^4.5.0",
-    "cors": "^2.8.5",
     "dotenv": "^16.5.0",
-    "express": "^4.21.2",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.8",
-    "mysql2": "^3.24.2",
-    "node-fetch": "^3.3.2",
-    "react-toastify": "^11.0.5"
+    "express": "^4.22.2",
+    "mysql2": "^3.24.2"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "overrides": {
+    "qs": "^6.16.3"
   }
 }

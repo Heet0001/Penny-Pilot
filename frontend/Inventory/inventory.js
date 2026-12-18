@@ -15,7 +15,6 @@ let invPOs = [];
 function authHeaders() {
     return {
         'Content-Type': 'application/json',
-        'x-session-data': JSON.stringify(invCurrentUser),
     };
 }
 

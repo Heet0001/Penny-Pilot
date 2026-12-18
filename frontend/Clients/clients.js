@@ -8,6 +8,24 @@ let currentClientId = null;
 let revenueChart = null;
 let statusChart = null;
 let clientReminders = {};
+// Business balance from the server: client income - expenses - money moved to the wallet.
+let businessSummary = { revenue_collected: 0, total_expenses: 0, net_revenue: 0, transferred_to_wallet: 0, available: 0 };
+
+// Calls the API and throws an Error with the server's message if it fails.
+async function apiRequest(method, url, body) {
+    const response = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
+    return data;
+}
+
+function inr(n) {
+    return `₹${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
 
 // Initialize Application
 document.addEventListener('DOMContentLoaded', function() {
@@ -39,43 +57,16 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// Authentication Check
+// Authentication Check (utils/auth.js has already redirected if the login is missing or expired)
 function checkAuthentication() {
-    // Check both userData and currentUser keys for compatibility
-    const userData = localStorage.getItem('userData') || localStorage.getItem('currentUser');
-    const isAuthenticated = JSON.parse(localStorage.getItem('isAuthenticated'));
-    
-    if (!userData || !isAuthenticated) {
-        window.location.href = '../Loginpage/index.html';
-        return;
-    }
-    
-    try {
-        currentUser = JSON.parse(userData);
-        // Update user info in the UI if elements exist
-        const userNameElement = document.getElementById('user-name');
-        if (userNameElement) {
-            userNameElement.textContent = currentUser.name;
-        }
-        
-        // Update profile icon
-        const profileIcon = document.getElementById('profile-icon');
-        const usernameTooltip = document.getElementById('username-tooltip');
-        if (profileIcon && currentUser.name) {
-            profileIcon.textContent = currentUser.name.charAt(0).toUpperCase();
-        }
-        if (usernameTooltip && currentUser.name) {
-            usernameTooltip.textContent = currentUser.name;
-        }
-        
-        console.log('User authenticated:', currentUser);
-    } catch (error) {
-        console.error('Error parsing user data:', error);
-        localStorage.removeItem('userData');
-        localStorage.removeItem('currentUser');
-        localStorage.removeItem('isAuthenticated');
-        window.location.href = '../Loginpage/index.html';
-    }
+    currentUser = window.PennyAuth && window.PennyAuth.user;
+    if (!currentUser) return;
+    const userNameElement = document.getElementById('user-name');
+    if (userNameElement) userNameElement.textContent = currentUser.name;
+    const profileIcon = document.getElementById('profile-icon');
+    const usernameTooltip = document.getElementById('username-tooltip');
+    if (profileIcon && currentUser.name) profileIcon.textContent = currentUser.name.charAt(0).toUpperCase();
+    if (usernameTooltip && currentUser.name) usernameTooltip.textContent = currentUser.name;
 }
 
 // Event Listeners Setup
@@ -155,276 +146,45 @@ function setupEventListeners() {
     }
 }
 
-// Load Clients from Server
+// Load Clients from Server (no offline copies or demo data: what you see is what is saved)
 async function loadClients() {
+    showLoading('Loading clients...');
     try {
-        showLoading('Loading clients from database...');
-        
-        // Try to fetch real client data from the API
-        const response = await fetch('/api/clients', {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': JSON.stringify(currentUser)
-            }
-        });
-        
-        if (response.ok) {
-            const result = await response.json();
-            if (result.success && result.clients) {
-                // Transform database clients to match expected format
-                allClients = result.clients.map(client => ({
-                    id: client.id,
-                    customer_type: client.customer_type,
-                    company_name: client.company_name,
-                    first_name: client.first_name,
-                    last_name: client.last_name,
-                    email: client.email,
-                    phone: client.phone,
-                    address: client.address,
-                    city: client.city,
-                    state: client.state,
-                    postal_code: client.postal_code,
-                    country: client.country || 'India',
-                    customer_status: client.customer_status,
-                    credit_limit: parseFloat(client.credit_limit) || 0,
-                    payment_terms: client.payment_terms,
-                    notes: client.notes,
-                    total_revenue: parseFloat(client.total_revenue) || 0, // Net revenue (income - expenses)
-                    revenue_collected: parseFloat(client.revenue_collected) || 0, // Total income
-                    total_expenses: parseFloat(client.total_expenses) || 0, // Total expenses
-                    pending_invoices: parseInt(client.pending_invoices) || 0,
-                    created_at: client.created_at
-                }));
-                
-                console.log('Loaded', allClients.length, 'clients from database:', allClients);
-                
-                // Save to localStorage for offline access
-                localStorage.setItem('allClients', JSON.stringify(allClients));
-                
-                // Update UI
-                await updateStatistics();
-                await displayClients();
-                await updateCharts();
-                hideLoading();
-                showToastSuccess(`Successfully loaded ${allClients.length} clients from database!`, 3000);
-                return;
-            }
-        }
-        
-        // If API fails, try to load from localStorage
-        console.log('API failed, trying localStorage...');
-        const savedClients = localStorage.getItem('allClients');
-        const transferData = localStorage.getItem('clientsTransferData');
-        
-        if (savedClients) {
-            allClients = JSON.parse(savedClients);
-            
-            // Check if we have transfer data and validate it
-            if (transferData) {
-                try {
-                    const parsedTransferData = JSON.parse(transferData);
-                    if (parsedTransferData.lastTransfer && parsedTransferData.lastTransfer.userId === currentUser.id) {
-                        console.log('Found transfer data:', parsedTransferData.lastTransfer);
-                        // Data is already updated from the transfer, keep as is
-                    }
-                } catch (e) {
-                    console.warn('Invalid transfer data, ignoring:', e);
-                }
-            }
-            
-            console.log('Loaded', allClients.length, 'clients from localStorage with transfer data');
-            
-            // Update UI
-            await updateStatistics();
-            await displayClients();
-            await updateCharts();
-            hideLoading();
-            showToastInfo('Loaded clients from local storage with latest transfer data.');
-            return;
-        }
-        
-        // If both API and localStorage fail, load sample data
-        console.log('Both API and localStorage failed, loading sample data');
-        loadSampleData();
-        showToastInfo('Using demo data. Database connection may be unavailable.');
-        
+        const result = await apiRequest('GET', '/api/clients');
+        allClients = (result.clients || []).map(client => ({
+            ...client,
+            credit_limit: Number(client.credit_limit) || 0,
+            revenue_collected: Number(client.revenue_collected) || 0,
+            total_expenses: Number(client.total_expenses) || 0,
+            total_revenue: Number(client.total_revenue) || 0,
+            pending_invoices: Number(client.pending_invoices) || 0,
+        }));
+        if (result.business) businessSummary = result.business;
+        updateStatistics();
+        displayClients();
+        updateCharts();
     } catch (error) {
         console.error('Error loading clients:', error);
+        showToastError(`Could not load clients: ${error.message}`);
+    } finally {
         hideLoading();
-        
-        // Try localStorage first before falling back to sample data
-        const savedClients = localStorage.getItem('allClients');
-        const transferData = localStorage.getItem('clientsTransferData');
-        
-        if (savedClients) {
-            try {
-                allClients = JSON.parse(savedClients);
-                
-                // Restore transfer data if available
-                if (transferData) {
-                    const parsedTransferData = JSON.parse(transferData);
-                    if (parsedTransferData.lastTransfer && parsedTransferData.lastTransfer.userId === currentUser.id) {
-                        console.log('Restoring transfer data due to connection error:', parsedTransferData.lastTransfer);
-                    }
-                }
-                
-                await updateStatistics();
-                await displayClients();
-                await updateCharts();
-                showToastInfo('Loaded clients from local storage due to connection error.');
-                return;
-            } catch (parseError) {
-                console.error('Error parsing saved clients:', parseError);
-            }
-        }
-        
-        // Final fallback to sample data
-        loadSampleData();
-        showToastError('Failed to load client data. Using demo data instead.');
     }
-}
-
-// Load Sample Data (for development)
-function loadSampleData() {
-    allClients = [
-        {
-            id: 1,
-            customer_type: 'business',
-            company_name: 'TechCorp Solutions',
-            first_name: null,
-            last_name: null,
-            email: 'contact@techcorp.com',
-            phone: '+91-9876543210',
-            address: '123 Tech Street, Bangalore',
-            city: 'Bangalore',
-            state: 'Karnataka',
-            customer_status: 'active',
-            credit_limit: 100000,
-            payment_terms: 'Net 30',
-            total_revenue: 0,
-            revenue_collected: 0,
-            total_expenses: 0,
-            created_at: '2024-01-15'
-        },
-        {
-            id: 2,
-            customer_type: 'individual',
-            company_name: null,
-            first_name: 'Rajesh',
-            last_name: 'Kumar',
-            email: 'rajesh.kumar@email.com',
-            phone: '+91-8765432109',
-            address: '456 Business Lane, Mumbai',
-            city: 'Mumbai',
-            state: 'Maharashtra',
-            customer_status: 'active',
-            credit_limit: 50000,
-            payment_terms: 'Net 15',
-            total_revenue: 0,
-            revenue_collected: 0,
-            total_expenses: 0,
-            created_at: '2024-02-20'
-        },
-        {
-            id: 3,
-            customer_type: 'business',
-            company_name: 'Global Enterprises',
-            first_name: null,
-            last_name: null,
-            email: 'info@globalent.com',
-            phone: '+91-7654321098',
-            address: '789 Corporate Avenue, Delhi',
-            city: 'Delhi',
-            state: 'Delhi',
-            customer_status: 'prospect',
-            credit_limit: 0,
-            payment_terms: 'Net 30',
-            total_revenue: 0,
-            revenue_collected: 0,
-            total_expenses: 0,
-            created_at: '2024-03-10'
-        }
-    ];
-    
-    // Save sample data to localStorage
-    localStorage.setItem('allClients', JSON.stringify(allClients));
-    
-    updateStatistics();
-    displayClients();
-    updateCharts();
 }
 
 // Update Statistics
 function updateStatistics() {
     const totalClients = allClients.length;
     const activeClients = allClients.filter(client => client.customer_status === 'active').length;
-    
-    // Calculate total revenue (net revenue: income - expenses)
-    const totalRevenue = allClients.reduce((sum, client) => {
-        const revenue = parseFloat(client.total_revenue) || 0;
-        return sum + revenue;
-    }, 0);
-    
-    // Calculate revenue collected (total income from all clients)
-    const revenueCollected = allClients.reduce((sum, client) => {
-        const revenue = parseFloat(client.revenue_collected) || parseFloat(client.total_revenue) || 0;
-        return sum + revenue;
-    }, 0);
-    
-    // Calculate total expenses made to all clients
-    const totalExpenses = allClients.reduce((sum, client) => {
-        const expenses = parseFloat(client.total_expenses) || 0;
-        return sum + expenses;
-    }, 0);
-    
-    // Calculate original net revenue (before any transfers)
-    const originalNetRevenue = revenueCollected - totalExpenses;
-    
-    // Get transferred to wallet amount from localStorage
-    const transferredData = localStorage.getItem('clientsTransferredToWallet');
-    let transferredToWallet = 0;
-    if (transferredData) {
-        try {
-            const parsedData = JSON.parse(transferredData);
-            if (parsedData.userId === currentUser.id) {
-                transferredToWallet = parseFloat(parsedData.totalTransferred) || 0;
-            }
-        } catch (e) {
-            console.warn('Error parsing transferred data:', e);
-        }
-    }
-    
-    // Calculate money left (original net revenue minus transferred amount)
-    const moneyLeft = Math.max(0, originalNetRevenue - transferredToWallet);
-    
-    // Update DOM elements with animation
+
     document.getElementById('total-clients').textContent = totalClients;
     document.getElementById('active-clients').textContent = activeClients;
-    document.getElementById('revenue-collected').textContent = `₹${revenueCollected.toLocaleString('en-IN')}`;
-    document.getElementById('total-expenses').textContent = `₹${totalExpenses.toLocaleString('en-IN')}`;
-    document.getElementById('total-revenue').textContent = `₹${originalNetRevenue.toLocaleString('en-IN')}`;
-    
-    // Update new stat cards
+    document.getElementById('revenue-collected').textContent = inr(businessSummary.revenue_collected);
+    document.getElementById('total-expenses').textContent = inr(businessSummary.total_expenses);
+    document.getElementById('total-revenue').textContent = inr(businessSummary.net_revenue);
     const transferredElement = document.getElementById('transferred-to-wallet');
-    if (transferredElement) {
-        transferredElement.textContent = `₹${transferredToWallet.toLocaleString('en-IN')}`;
-    }
-    
+    if (transferredElement) transferredElement.textContent = inr(businessSummary.transferred_to_wallet);
     const moneyLeftElement = document.getElementById('money-left');
-    if (moneyLeftElement) {
-        moneyLeftElement.textContent = `₹${moneyLeft.toLocaleString('en-IN')}`;
-    }
-    
-    console.log('Statistics updated:', { 
-        totalClients, 
-        activeClients, 
-        revenueCollected, 
-        totalExpenses, 
-        originalNetRevenue,
-        transferredToWallet,
-        moneyLeft
-    });
+    if (moneyLeftElement) moneyLeftElement.textContent = inr(businessSummary.available);
 }
 
 // Display Clients
@@ -452,9 +212,10 @@ function displayClientsGrid() {
     }
     
     container.innerHTML = allClients.map(client => {
-        const clientName = client.customer_type === 'business' ? 
-            client.company_name : 
-            `${client.first_name} ${client.last_name}`;
+        const esc = window.escapeHtml;
+        const clientName = esc(client.customer_type === 'business' ?
+            client.company_name :
+            `${client.first_name} ${client.last_name}`);
 
         const reminderIcon = clientReminders && clientReminders[client.id] && clientReminders[client.id].active !== false
             ? '<span class="client-reminder-icon" title="Monthly payment reminder set"><i class="fas fa-bell"></i></span>'
@@ -473,9 +234,9 @@ function displayClientsGrid() {
                 </div>
                 
                 <div class="client-contact">
-                    <p><i class="fas fa-envelope"></i> ${client.email}</p>
-                    <p><i class="fas fa-phone"></i> ${client.phone}</p>
-                    <p><i class="fas fa-map-marker-alt"></i> ${client.city}, ${client.state}</p>
+                    <p><i class="fas fa-envelope"></i> ${esc(client.email)}</p>
+                    <p><i class="fas fa-phone"></i> ${esc(client.phone || '')}</p>
+                    <p><i class="fas fa-map-marker-alt"></i> ${esc([client.city, client.state].filter(Boolean).join(', '))}</p>
                 </div>
                 
                 <div class="client-revenue">
@@ -522,9 +283,10 @@ function displayClientsTable() {
     }
     
     tbody.innerHTML = allClients.map(client => {
-        const clientName = client.customer_type === 'business' ? 
-            client.company_name : 
-            `${client.first_name} ${client.last_name}`;
+        const esc = window.escapeHtml;
+        const clientName = esc(client.customer_type === 'business' ?
+            client.company_name :
+            `${client.first_name} ${client.last_name}`);
 
         const reminderIcon = clientReminders && clientReminders[client.id] && clientReminders[client.id].active !== false
             ? '<span class="client-reminder-icon" title="Monthly payment reminder set"><i class="fas fa-bell"></i></span>'
@@ -534,8 +296,8 @@ function displayClientsTable() {
             <tr>
                 <td>${clientName}</td>
                 <td><span class="client-type">${client.customer_type}</span> ${reminderIcon}</td>
-                <td>${client.email}</td>
-                <td>${client.phone}</td>
+                <td>${esc(client.email)}</td>
+                <td>${esc(client.phone || '')}</td>
                 <td><span class="client-status status-${client.customer_status}">${client.customer_status}</span></td>
                 <td>₹${(client.total_revenue || 0).toLocaleString()}<br><small>(I:₹${(client.revenue_collected || 0).toLocaleString()} E:₹${(client.total_expenses || 0).toLocaleString()})</small></td>
                 <td>
@@ -770,45 +532,21 @@ function closeAllModals() {
 // Add Transfer to Wallet logic
 
 function openTransferWalletModal() {
-    // Calculate net revenue (income - expenses across all clients)
-    const netRevenue = allClients.reduce((sum, client) => {
-        const revenue = parseFloat(client.revenue_collected) || parseFloat(client.total_revenue) || 0;
-        const expenses = parseFloat(client.total_expenses) || 0;
-        return sum + (revenue - expenses);
-    }, 0);
-
-    // Subtract what was already transferred to get the real available amount
-    const transferredData = localStorage.getItem('clientsTransferredToWallet');
-    let alreadyTransferred = 0;
-    if (transferredData) {
-        try {
-            const parsedData = JSON.parse(transferredData);
-            if (parsedData.userId === currentUser.id) {
-                alreadyTransferred = parseFloat(parsedData.totalTransferred) || 0;
-            }
-        } catch (e) { /* ignore */ }
-    }
-    const availableToTransfer = Math.max(0, netRevenue - alreadyTransferred);
-
-    // Update modal title and subtitle with the real available amount
+    const available = Number(businessSummary.available) || 0;
     const modal = document.getElementById('transferWalletModal');
-    const titleEl = document.getElementById('transfer-modal-title')
-                  || modal.querySelector('.modal-header h2');
+    const titleEl = document.getElementById('transfer-modal-title') || modal.querySelector('.modal-header h2');
     if (titleEl) {
         titleEl.innerHTML = `
             Transfer Revenue to Wallet
             <div style="font-size: 14px; color: #6B7280; font-weight: normal; margin-top: 5px;">
-                Available to Transfer: ₹${availableToTransfer.toLocaleString('en-IN')}
+                Available to Transfer: ${inr(available)}
             </div>
         `;
     }
-
-    // Set maximum amount to what's actually available
     const amountInput = document.getElementById('transfer-wallet-amount');
     amountInput.value = '';
-    amountInput.max = availableToTransfer;
-    amountInput.placeholder = `Max: ₹${availableToTransfer.toLocaleString('en-IN')}`;
-
+    amountInput.max = available;
+    amountInput.placeholder = `Max: ${inr(available)}`;
     modal.style.display = 'block';
 }
 
@@ -816,189 +554,31 @@ function closeTransferWalletModal() {
     document.getElementById('transferWalletModal').style.display = 'none';
 }
 
+// Moves money from the business balance into the wallet. The server checks the
+// available amount, so the same revenue can never be transferred twice.
 async function handleTransferWalletSubmit(event) {
     event.preventDefault();
-    const amountInput = document.getElementById('transfer-wallet-amount');
-    const amount = parseFloat(amountInput.value);
-    
+    const amount = parseFloat(document.getElementById('transfer-wallet-amount').value);
     if (isNaN(amount) || amount <= 0) {
         showAlert('Please enter a valid amount.', 'error');
         return;
     }
-    
-    // Get current net revenue (total available)
-    const totalNetRevenue = allClients.reduce((sum, client) => {
-        const revenue = parseFloat(client.revenue_collected) || parseFloat(client.total_revenue) || 0;
-        const expenses = parseFloat(client.total_expenses) || 0;
-        return sum + (revenue - expenses);
-    }, 0);
-    
-    // Get already transferred amount from localStorage
-    const transferredData = localStorage.getItem('clientsTransferredToWallet');
-    let alreadyTransferred = 0;
-    if (transferredData) {
-        try {
-            const parsedData = JSON.parse(transferredData);
-            if (parsedData.userId === currentUser.id) {
-                alreadyTransferred = parseFloat(parsedData.totalTransferred) || 0;
-            }
-        } catch (e) {
-            console.warn('Error parsing transferred data:', e);
-        }
-    }
-    
-    // Calculate money left (what's actually available for transfer)
-    const moneyLeft = Math.max(0, totalNetRevenue - alreadyTransferred);
-    
-    if (amount > moneyLeft) {
-        showAlert(`Insufficient money left. Available for transfer: ₹${moneyLeft.toLocaleString('en-IN')}`, 'error');
+    if (amount > (Number(businessSummary.available) || 0)) {
+        showAlert(`Insufficient money left. Available for transfer: ${inr(businessSummary.available)}`, 'error');
         return;
     }
     showLoading('Transferring to wallet...');
-    const currentWalletBalance = parseFloat(localStorage.getItem(`wallet_balance_${currentUser.id}`)) || 0;
     try {
-        const BASE_URL = window.location.hostname === "localhost"
-            ? "http://localhost:3000"
-            : window.location.origin;
-
-        // Record this transfer as a credit entry. The /add-credit endpoint also
-        // updates the wallet balance server-side, so we do NOT separately call
-        // /update-wallet (doing both would double-credit the wallet).
-        const creditData = {
-            user_id: currentUser.id,
-            amount: amount.toFixed(2),
-            category: 'Other',
-            entry_date: new Date().toISOString().split('T')[0],
-            description: `Business Money Relieved - ₹${amount.toLocaleString('en-IN')} transferred to wallet`
-        };
-
-        const creditResponse = await fetch(`${BASE_URL}/add-credit`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': JSON.stringify(currentUser)
-            },
-            body: JSON.stringify(creditData),
-        });
-
-        if (!creditResponse.ok) {
-            const errBody = await creditResponse.json().catch(() => ({}));
-            throw new Error(errBody.error || `Server rejected the transfer (HTTP ${creditResponse.status})`);
-        }
-
-        // Mirror the new balance locally so any cached UI is in sync.
-        const newWalletBalance = currentWalletBalance + amount;
-        localStorage.setItem(`wallet_balance_${currentUser.id}`, newWalletBalance.toFixed(2));
-
-        console.log('Wallet updated via /add-credit:', {
-            oldBalance: currentWalletBalance,
-            transferAmount: amount,
-            newBalance: newWalletBalance
-        });
-        
-        // Update cumulative transferred amount instead of deducting from individual client revenues
-        const newTotalTransferred = alreadyTransferred + amount;
-        // Store as structured data with userId so statistics can read it correctly
-        const transferredPayload = {
-            userId: currentUser.id,
-            totalTransferred: newTotalTransferred
-        };
-        localStorage.setItem('clientsTransferredToWallet', JSON.stringify(transferredPayload));
-        
-        console.log('Transfer tracking updated:', {
-            previouslyTransferred: alreadyTransferred,
-            currentTransfer: amount,
-            newTotalTransferred: newTotalTransferred
-        });
-
-        // Ensure all local storage updates as needed
-        const clientsData = {
-            clients: allClients,
-            lastTransfer: {
-                amount: amount,
-                timestamp: new Date().toISOString(),
-                userId: currentUser.id
-            }
-        };
-        localStorage.setItem('allClients', JSON.stringify(allClients));
-        localStorage.setItem('clientsTransferData', JSON.stringify(clientsData));
-        localStorage.setItem('last_transfer_success', 'true');
-        console.log('Transfer data saved locally.');
-
-        // Ensure UI components reflect updated totals after transfer
-        await updateStatistics();
-        await displayClients();
-        await updateCharts();
-
-        // Log completion
-        console.log('Transfer process successfully completed');
+        const result = await apiRequest('POST', '/api/business/transfer-to-wallet', { amount: amount.toFixed(2) });
+        if (result.business) businessSummary = result.business;
+        updateStatistics();
         closeTransferWalletModal();
-        hideLoading();
-        showToastSuccess(`Successfully transferred ₹${amount.toLocaleString('en-IN')} to main wallet!`);
-        
-        // Try to sync updated client data with server
-        try {
-            const syncResponse = await fetch('/api/clients/bulk-update', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': JSON.stringify(currentUser)
-                },
-                body: JSON.stringify({ clients: allClients })
-            });
-            
-            if (syncResponse.ok) {
-                console.log('Client data synced with server successfully');
-            }
-        } catch (syncError) {
-            console.warn('Failed to sync client data with server, but saved locally:', syncError);
-        }
-        
-        // Refresh dashboard wallet display if we're on the dashboard
-        try {
-            if (typeof displayWalletBalance === 'function') {
-                displayWalletBalance();
-            }
-        } catch (e) {
-            console.log('Dashboard wallet refresh not available (not on dashboard page)');
-        }
-        
-        // Force immediate UI update to show reduced net revenue
-        await updateStatistics();
-        await displayClients();
-        await updateCharts();
-        
-        // Update the transfer modal header to show new net revenue if still open
-        const newNetRevenue = allClients.reduce((sum, client) => {
-            const revenue = parseFloat(client.revenue_collected) || parseFloat(client.total_revenue) || 0;
-            const expenses = parseFloat(client.total_expenses) || 0;
-            return sum + (revenue - expenses);
-        }, 0);
-        
-        closeTransferWalletModal();
-        hideLoading();
-        showToastSuccess(`Successfully transferred ₹${amount.toLocaleString('en-IN')} to main wallet! New wallet balance: ₹${newWalletBalance.toLocaleString('en-IN')}. Remaining net revenue: ₹${newNetRevenue.toLocaleString('en-IN')}`);
-        
-        // Log the transfer for debugging
-        console.log('Transfer completed:', {
-            transferredAmount: amount,
-            newWalletBalance: newWalletBalance,
-            updatedClients: allClients.map(c => ({
-                name: c.customer_type === 'business' ? c.company_name : `${c.first_name} ${c.last_name}`,
-                revenue: c.revenue_collected,
-                expenses: c.total_expenses,
-                netRevenue: c.total_revenue
-            }))
-        });
-        
+        showToastSuccess(`Transferred ${inr(amount)} to your wallet. New wallet balance: ${inr(result.wallet_balance)}`);
     } catch (err) {
-        hideLoading();
-        showAlert('Failed to transfer to wallet. Please try again.', 'error');
         console.error('Transfer error:', err);
-        
-        // Revert wallet balance on error
-        const revertedBalance = currentWalletBalance; // Back to original
-        localStorage.setItem(`wallet_balance_${currentUser.id}`, revertedBalance.toFixed(2));
+        showAlert(`Transfer failed: ${err.message}`, 'error');
+    } finally {
+        hideLoading();
     }
 }
 
@@ -1055,70 +635,18 @@ async function handleClientSubmit(event) {
     
     try {
         const url = currentClientId ? `/api/clients/${currentClientId}` : '/api/clients';
-        const method = currentClientId ? 'PUT' : 'POST';
-        
-        const response = await fetch(url, {
-            method: method,
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': JSON.stringify(currentUser)
-            },
-            body: JSON.stringify(clientData)
-        });
-        
-        if (!response.ok) {
-            throw new Error('Failed to save client');
-        }
-        
-        const result = await response.json();
-        
-        if (currentClientId) {
-            showToastSuccess('Client updated successfully!');
-        } else {
-            showToastSuccess('Client added successfully!');
-        }
-        
+        await apiRequest(currentClientId ? 'PUT' : 'POST', url, clientData);
+        showToastSuccess(currentClientId ? 'Client updated successfully!' : 'Client added successfully!');
         closeClientModal();
         loadClients();
     } catch (error) {
         console.error('Error saving client:', error);
-        showToastError('Error saving client. Please try again.');
-        
-        // For development, simulate success
-        if (currentClientId) {
-            // Update existing client
-            const clientIndex = allClients.findIndex(c => c.id === currentClientId);
-            if (clientIndex !== -1) {
-                allClients[clientIndex] = { ...allClients[clientIndex], ...clientData };
-            }
-        } else {
-            // Add new client
-            const newClient = {
-                id: Date.now(),
-                ...clientData,
-                total_revenue: 0,
-                revenue_collected: 0,
-                total_expenses: 0,
-                pending_invoices: 0,
-                created_at: new Date().toISOString().split('T')[0]
-            };
-            allClients.push(newClient);
-        }
-        
-        // Save updated clients to localStorage
-        localStorage.setItem('allClients', JSON.stringify(allClients));
-        
-        showToastSuccess('Client saved successfully!');
-        closeClientModal();
-        updateStatistics();
-        displayClients();
-        updateCharts();
+        showToastError(`Could not save client: ${error.message}`);
     }
 }
 
 async function handleTransactionSubmit(event) {
     event.preventDefault();
-    
     const transactionData = {
         client_id: currentClientId,
         transaction_type: document.getElementById('transaction-type').value,
@@ -1126,80 +654,22 @@ async function handleTransactionSubmit(event) {
         description: document.getElementById('description').value,
         transaction_date: document.getElementById('transaction-date').value
     };
-    
+    showLoading('Processing transaction...');
     try {
-        showLoading('Processing transaction...');
-        
-        const response = await fetch('/api/client-transactions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': JSON.stringify(currentUser)
-            },
-            body: JSON.stringify(transactionData)
-        });
-        
-        if (!response.ok) {
-            throw new Error('Failed to add transaction');
-        }
-        
-        // Update client data immediately
-        const client = allClients.find(c => c.id === currentClientId);
-        if (client) {
-            if (transactionData.transaction_type === 'income') {
-                client.revenue_collected = (client.revenue_collected || 0) + transactionData.amount;
-                client.total_revenue = (client.revenue_collected || 0) - (client.total_expenses || 0);
-            } else if (transactionData.transaction_type === 'expense') {
-                // Handle expense transactions - DO NOT affect main wallet
-                client.total_expenses = (client.total_expenses || 0) + transactionData.amount;
-                client.total_revenue = (client.revenue_collected || 0) - (client.total_expenses || 0);
-                // Note: Client expenses should only affect client-specific metrics, not main wallet balance
-            }
-        }
-        
-        hideLoading();
+        await apiRequest('POST', '/api/client-transactions', transactionData);
         showToastSuccess('Transaction added successfully!');
         closeTransactionModal();
-        
-        // Immediately update the UI
-        await updateStatistics();
-        await displayClients();
-        await updateCharts();
-        
+        await loadClients();
     } catch (error) {
         console.error('Error adding transaction:', error);
-        
-        // For development, simulate success and update UI immediately
-        const client = allClients.find(c => c.id === currentClientId);
-        if (client) {
-            if (transactionData.transaction_type === 'income') {
-                client.revenue_collected = (client.revenue_collected || 0) + transactionData.amount;
-                client.total_revenue = (client.revenue_collected || 0) - (client.total_expenses || 0);
-            } else if (transactionData.transaction_type === 'expense') {
-                // Handle expense transactions - DO NOT affect main wallet
-                client.total_expenses = (client.total_expenses || 0) + transactionData.amount;
-                client.total_revenue = (client.revenue_collected || 0) - (client.total_expenses || 0);
-                // Note: Client expenses should only affect client-specific metrics, not main wallet balance
-            }
-        }
-        
-        // Save updated clients to localStorage
-        localStorage.setItem('allClients', JSON.stringify(allClients));
-        
+        showToastError(`Could not add transaction: ${error.message}`);
+    } finally {
         hideLoading();
-        showToastSuccess('Transaction added successfully!');
-        closeTransactionModal();
-        
-        // Immediately update the UI
-        await updateStatistics();
-        await displayClients();
-        await updateCharts();
     }
 }
 
 async function handleInvoiceSubmit(event) {
     event.preventDefault();
-    
     const invoiceData = {
         client_id: currentClientId,
         amount: parseFloat(document.getElementById('invoice-amount').value),
@@ -1207,50 +677,16 @@ async function handleInvoiceSubmit(event) {
         due_date: document.getElementById('invoice-due-date').value,
         status: document.getElementById('invoice-status').value
     };
-    
     try {
-        const response = await fetch('/api/invoices', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': JSON.stringify(currentUser)
-            },
-            body: JSON.stringify(invoiceData)
-        });
-        
-        if (!response.ok) {
-            throw new Error('Failed to create invoice');
-        }
-        
-        // Generate invoice PDF after successful creation
+        const result = await apiRequest('POST', '/api/invoices', invoiceData);
         const client = allClients.find(c => c.id === currentClientId);
-        if (client) {
-            const invoiceId = Date.now(); // Generate invoice ID
-            await generateInvoicePDF(client, invoiceData, invoiceId);
-        }
-        
+        if (client) await generateInvoicePDF(client, invoiceData, result.invoice_id);
         showToastSuccess('Invoice created and PDF generated successfully!');
         closeInvoiceModal();
         loadClients();
     } catch (error) {
         console.error('Error creating invoice:', error);
-        
-        // For development, simulate success and generate PDF
-        const client = allClients.find(c => c.id === currentClientId);
-        if (client) {
-            if (invoiceData.status !== 'paid') {
-                client.pending_invoices = (client.pending_invoices || 0) + 1;
-            }
-            
-            // Generate invoice PDF
-            const invoiceId = Date.now();
-            await generateInvoicePDF(client, invoiceData, invoiceId);
-        }
-        
-        showToastSuccess('Invoice created and PDF generated successfully!');
-        closeInvoiceModal();
-        updateStatistics();
-        displayClients();
+        showToastError(`Could not create invoice: ${error.message}`);
     }
 }
 
@@ -1905,8 +1341,7 @@ async function generateClientHistoryReport(client) {
             const transactionResponse = await fetch(`/api/client-transactions/${client.id}`, {
                 method: 'GET',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': JSON.stringify(currentUser)
+                    'Content-Type': 'application/json'
                 }
             });
             
@@ -1976,8 +1411,7 @@ async function generateClientHistoryReport(client) {
             const invoiceResponse = await fetch(`/api/invoices/${client.id}`, {
                 method: 'GET',
                 headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': JSON.stringify(currentUser)
+                    'Content-Type': 'application/json'
                 }
             });
             
@@ -2400,21 +1834,8 @@ function showAlert(message, type = 'info', duration = 5000) {
 }
 
 function logout() {
-    localStorage.removeItem('userData');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('isAuthenticated');
-    window.location.href = '../Loginpage/index.html';
+    window.PennyAuth.logout();
 }
-
-// Function to reset client data (for debugging)
-function resetClientData() {
-    localStorage.removeItem('allClients');
-    showToastInfo('Client data cleared. Page will reload.');
-    setTimeout(() => location.reload(), 1500);
-}
-
-// Add this function to window for console access
-window.resetClientData = resetClientData;
 
 // Global functions for HTML onclick events
 window.openAddClientModal = openAddClientModal;

@@ -1,170 +1,116 @@
-// Scheduled reminder job
-// Runs hourly. Two responsibilities:
-//   1. Seed the `reminders` table with rows for any payable item (debt, invoice, payslip, PO)
-//      that has a due_date in the next 7 days but no reminder yet.
-//   2. Convert any `pending` reminder whose remind_at <= NOW() into a `notification`
-//      row for the corresponding user, then mark it `sent`.
-//
-// We deliberately avoid emails to keep the project self-contained; in-app notifications
-// are surfaced via /api/notifications and the bell icon in the navbar.
+// Hourly reminder job.
+//  1. For debts, invoices and purchase orders due within the next 8 days, create
+//     reminder rows 7, 3, 1 and 0 days before the due date (only ones not already past).
+//  2. Turn every reminder whose time has come into an in-app notification — unless the
+//     item has been settled in the meantime, in which case the reminder is dismissed.
+import { toSqlDateTime } from '../lib/http.js';
 
-function runQuery(db, sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.query(sql, params, (err, rows) => {
-      if (err) return reject(err);
-      resolve(rows);
-    });
+const OFFSETS_DAYS = [7, 3, 1, 0];
+
+function startOfToday() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+// 09:00 local time, `offset` days before `dueDate` ('YYYY-MM-DD').
+function remindAtFor(dueDate, offset) {
+  const [y, m, d] = String(dueDate).slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d - offset, 9, 0, 0);
+}
+
+async function seed(pool, refType, items, describe) {
+  const today = startOfToday();
+  for (const item of items) {
+    for (const offset of OFFSETS_DAYS) {
+      const at = remindAtFor(item.due, offset);
+      if (at < today) continue; // never back-fill reminders for days already gone
+      const { title, body } = describe(item, offset);
+      await pool.query(
+        `INSERT IGNORE INTO reminders (user_id, ref_type, ref_id, remind_at, title, body) VALUES (?, ?, ?, ?, ?, ?)`,
+        [item.user_id, refType, item.id, toSqlDateTime(at), title, body]);
+    }
+  }
+}
+
+const inDays = (offset) => (offset === 0 ? 'today' : `in ${offset} day${offset === 1 ? '' : 's'}`);
+
+async function seedAll(pool) {
+  const [debts] = await pool.query(
+    `SELECT id, user_id, due_date AS due, counterparty, debt_type, remaining_amount FROM debts
+     WHERE status IN ('active','partially_paid') AND due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 8 DAY)`);
+  await seed(pool, 'debt', debts, (d, offset) => ({
+    title: `Debt due ${inDays(offset)}: ${d.debt_type === 'given' ? 'collect from' : 'pay to'} ${d.counterparty || 'counterparty'}`,
+    body: `Remaining principal: ₹${Number(d.remaining_amount).toFixed(2)}. Due ${d.due}.`,
+  }));
+
+  const [invoices] = await pool.query(
+    `SELECT i.id, i.created_by AS user_id, i.due_date AS due, i.amount, c.first_name, c.last_name, c.company_name
+     FROM invoices i JOIN customers c ON i.client_id = c.id
+     WHERE i.status IN ('draft','sent','overdue') AND i.created_by IS NOT NULL
+       AND i.due_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 8 DAY)`);
+  await seed(pool, 'invoice', invoices, (inv, offset) => {
+    const client = inv.company_name || `${inv.first_name || ''} ${inv.last_name || ''}`.trim() || 'Client';
+    return { title: `Invoice due ${inDays(offset)} from ${client}`, body: `Amount: ₹${Number(inv.amount).toFixed(2)}. Due ${inv.due}.` };
   });
+
+  const [pos] = await pool.query(
+    `SELECT id, user_id, expected_date AS due, po_number, total_amount FROM purchase_orders
+     WHERE status IN ('approved','pending_approval')
+       AND expected_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 8 DAY)`);
+  await seed(pool, 'purchase_order', pos, (po, offset) => ({
+    title: offset === 0 ? `PO ${po.po_number} delivery expected today` : `PO ${po.po_number} expected ${inDays(offset)}`,
+    body: `Total: ₹${Number(po.total_amount).toFixed(2)}.`,
+  }));
 }
 
-const REMINDER_OFFSETS_DAYS = [7, 3, 1, 0]; // before due date
-
-async function seedDebtReminders(db) {
-  const debts = await runQuery(db, `
-    SELECT id, user_id, due_date, counterparty, debt_type, remaining_amount, status
-    FROM debts
-    WHERE status IN ('active','partially_paid')
-      AND due_date IS NOT NULL
-      AND due_date >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-      AND due_date <= DATE_ADD(CURDATE(), INTERVAL 8 DAY)
-  `);
-
-  for (const d of debts) {
-    const dueDate = new Date(d.due_date);
-    if (isNaN(dueDate.getTime())) continue;
-    for (const offset of REMINDER_OFFSETS_DAYS) {
-      const remindAt = new Date(dueDate.getTime() - offset * 24 * 60 * 60 * 1000);
-      remindAt.setHours(9, 0, 0, 0);
-      const remindAtSql = remindAt.toISOString().slice(0, 19).replace('T', ' ');
-      const dir = d.debt_type === 'given' ? 'collect from' : 'pay to';
-      const title = offset === 0
-        ? `Debt due today: ${dir} ${d.counterparty || 'counterparty'}`
-        : `Debt due in ${offset} day${offset === 1 ? '' : 's'}: ${dir} ${d.counterparty || 'counterparty'}`;
-      const body = `Remaining amount: ₹${Number(d.remaining_amount).toFixed(2)}. Due ${d.due_date.toISOString().slice(0, 10)}.`;
-      try {
-        await runQuery(db, `
-          INSERT IGNORE INTO reminders (user_id, ref_type, ref_id, remind_at, title, body)
-          VALUES (?, 'debt', ?, ?, ?, ?)
-        `, [d.user_id, d.id, remindAtSql, title, body]);
-      } catch (e) {
-        // ignore duplicate / fk errors silently
-      }
-    }
-  }
+async function stillOpen(pool, r) {
+  const checks = {
+    debt: "SELECT 1 FROM debts WHERE id = ? AND status IN ('active','partially_paid')",
+    invoice: "SELECT 1 FROM invoices WHERE id = ? AND status IN ('draft','sent','overdue')",
+    purchase_order: "SELECT 1 FROM purchase_orders WHERE id = ? AND status IN ('approved','pending_approval')",
+  };
+  if (!checks[r.ref_type]) return true;
+  const [rows] = await pool.query(checks[r.ref_type], [r.ref_id]);
+  return rows.length > 0;
 }
 
-async function seedInvoiceReminders(db) {
-  // Only schema field we have is invoices.due_date and status
-  let invoices = [];
-  try {
-    invoices = await runQuery(db, `
-      SELECT i.id, i.due_date, i.amount, i.created_by AS user_id, c.first_name, c.last_name, c.company_name
-      FROM invoices i
-      JOIN customers c ON i.client_id = c.id
-      WHERE i.status IN ('draft','sent','overdue')
-        AND i.due_date IS NOT NULL
-        AND i.due_date >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-        AND i.due_date <= DATE_ADD(CURDATE(), INTERVAL 8 DAY)
-    `);
-  } catch (e) {
-    // invoices table may not exist if user hasn't created clients
-    return;
-  }
-
-  for (const inv of invoices) {
-    const dueDate = new Date(inv.due_date);
-    if (isNaN(dueDate.getTime())) continue;
-    const clientName = inv.company_name || `${inv.first_name || ''} ${inv.last_name || ''}`.trim() || 'Client';
-    for (const offset of REMINDER_OFFSETS_DAYS) {
-      const remindAt = new Date(dueDate.getTime() - offset * 24 * 60 * 60 * 1000);
-      remindAt.setHours(9, 0, 0, 0);
-      const remindAtSql = remindAt.toISOString().slice(0, 19).replace('T', ' ');
-      const title = offset === 0
-        ? `Invoice due today from ${clientName}`
-        : `Invoice due in ${offset} day${offset === 1 ? '' : 's'} from ${clientName}`;
-      const body = `Amount: ₹${Number(inv.amount).toFixed(2)}.`;
-      try {
-        await runQuery(db, `
-          INSERT IGNORE INTO reminders (user_id, ref_type, ref_id, remind_at, title, body)
-          VALUES (?, 'invoice', ?, ?, ?, ?)
-        `, [inv.user_id, inv.id, remindAtSql, title, body]);
-      } catch (e) { /* ignore */ }
-    }
-  }
-}
-
-async function seedPurchaseOrderReminders(db) {
-  let pos = [];
-  try {
-    pos = await runQuery(db, `
-      SELECT po.id, po.user_id, po.expected_date, po.po_number, po.total_amount
-      FROM purchase_orders po
-      WHERE po.status IN ('approved','pending_approval')
-        AND po.expected_date IS NOT NULL
-        AND po.expected_date >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-        AND po.expected_date <= DATE_ADD(CURDATE(), INTERVAL 8 DAY)
-    `);
-  } catch (e) {
-    return;
-  }
-
-  for (const po of pos) {
-    const dueDate = new Date(po.expected_date);
-    if (isNaN(dueDate.getTime())) continue;
-    for (const offset of REMINDER_OFFSETS_DAYS) {
-      const remindAt = new Date(dueDate.getTime() - offset * 24 * 60 * 60 * 1000);
-      remindAt.setHours(9, 0, 0, 0);
-      const remindAtSql = remindAt.toISOString().slice(0, 19).replace('T', ' ');
-      const title = offset === 0
-        ? `PO ${po.po_number} delivery expected today`
-        : `PO ${po.po_number} expected in ${offset} day${offset === 1 ? '' : 's'}`;
-      const body = `Total: ₹${Number(po.total_amount).toFixed(2)}.`;
-      try {
-        await runQuery(db, `
-          INSERT IGNORE INTO reminders (user_id, ref_type, ref_id, remind_at, title, body)
-          VALUES (?, 'purchase_order', ?, ?, ?, ?)
-        `, [po.user_id, po.id, remindAtSql, title, body]);
-      } catch (e) { /* ignore */ }
-    }
-  }
-}
-
-async function dispatchDueReminders(db) {
-  const due = await runQuery(db, `
-    SELECT * FROM reminders
-    WHERE status = 'pending' AND remind_at <= NOW()
-    LIMIT 200
-  `);
-  if (!due.length) return;
-
+async function dispatch(pool) {
+  const [due] = await pool.query(
+    `SELECT * FROM reminders WHERE status = 'pending' AND remind_at <= ? ORDER BY remind_at LIMIT 200`,
+    [toSqlDateTime(new Date())]);
+  let sent = 0;
   for (const r of due) {
     try {
-      await runQuery(db, `
-        INSERT INTO notifications (user_id, ref_type, ref_id, title, body, severity)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `, [r.user_id, r.ref_type, r.ref_id, r.title, r.body, 'warning']);
-      await runQuery(db, `UPDATE reminders SET status = 'sent', sent_at = NOW() WHERE id = ?`, [r.id]);
+      if (!(await stillOpen(pool, r))) {
+        await pool.query(`UPDATE reminders SET status = 'dismissed' WHERE id = ?`, [r.id]);
+        continue;
+      }
+      await pool.query(
+        `INSERT INTO notifications (user_id, ref_type, ref_id, title, body, severity) VALUES (?, ?, ?, ?, ?, 'warning')`,
+        [r.user_id, r.ref_type, r.ref_id, r.title, r.body]);
+      await pool.query(`UPDATE reminders SET status = 'sent', sent_at = NOW() WHERE id = ?`, [r.id]);
+      sent += 1;
     } catch (e) {
       console.warn('[REMINDER] dispatch failed for id', r.id, e.message);
     }
   }
-  console.log(`[REMINDER] Dispatched ${due.length} reminder${due.length === 1 ? '' : 's'}.`);
+  if (sent) console.log(`[REMINDER] Sent ${sent} reminder${sent === 1 ? '' : 's'}.`);
 }
 
-async function tick(db) {
+export async function runReminderTick(pool) {
   try {
-    await seedDebtReminders(db);
-    await seedInvoiceReminders(db);
-    await seedPurchaseOrderReminders(db);
-    await dispatchDueReminders(db);
+    await seedAll(pool);
+    await dispatch(pool);
   } catch (err) {
     console.error('[REMINDER] tick failed:', err.message);
   }
 }
 
-export function startReminderScheduler(db) {
-  // Run shortly after startup, then every hour.
-  setTimeout(() => tick(db), 30 * 1000);
-  setInterval(() => tick(db), 60 * 60 * 1000);
+export function startReminderScheduler(pool) {
+  const first = setTimeout(() => runReminderTick(pool), 30 * 1000);
+  const every = setInterval(() => runReminderTick(pool), 60 * 60 * 1000);
+  first.unref();
+  every.unref();
   console.log('[REMINDER] Scheduler started (runs every 60 minutes).');
 }

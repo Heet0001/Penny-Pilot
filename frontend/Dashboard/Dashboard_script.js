@@ -53,7 +53,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Initialize user data
     const currentUser = JSON.parse(localStorage.getItem("currentUser"));
     if (!currentUser) {
-        window.location.href = "../Loginpage/Index.html";
+        window.location.href = "../Loginpage/index.html";
         return;
     }
 
@@ -91,7 +91,6 @@ document.addEventListener("DOMContentLoaded", function () {
     const addCreditBtn = document.getElementById("add-credit-btn");
     const addDebitBtn = document.getElementById("add-debit-btn");
     const addEmergencyBtn = document.getElementById("add-emergency-btn");
-    const logoutBtn = document.getElementById("logout-btn");
 
     // --- FORM ELEMENTS ---
     const creditForm = document.getElementById("credit-form");
@@ -213,12 +212,6 @@ document.addEventListener("DOMContentLoaded", function () {
         closeModal(pdfExportModal);
     });
 
-    document.addEventListener('DOMContentLoaded', function() {
-        // Hide in both credit and debit forms
-        hideSpecialCategories('entry-category');
-        hideSpecialCategories('debit-category');
-    });
-
     function setupModalListeners() {
         document.querySelectorAll('[data-modal-toggle]').forEach(button => {
             button.addEventListener('click', () => {
@@ -290,60 +283,16 @@ document.addEventListener("DOMContentLoaded", function () {
         balanceDisplay.textContent = `₹${getEmergencyFundBalance().toFixed(2)}`;
     }
 
-    function updateWalletBalance(amount, isCredit = true) {
-        const currentUser = JSON.parse(localStorage.getItem("currentUser"));
-        if (!currentUser) return;
-        
-        // Get current balance from localStorage
-        let currentBalance = parseFloat(localStorage.getItem(`wallet_balance_${currentUser.id}`)) || 0;
-        
-        // Update balance
-        if (isCredit) {
-            currentBalance += parseFloat(amount);
-        } else {
-            currentBalance -= parseFloat(amount);
-            if (currentBalance < 0) currentBalance = 0; // Prevent negative balance
-        }
-        
-        // Update localStorage
-        localStorage.setItem(`wallet_balance_${currentUser.id}`, currentBalance.toFixed(2));
-        
-        // Update display
-        displayWalletBalance();
-        
-        // Sync with server
-        fetch(`${BASE_URL}/update-wallet`, {
+    // POST JSON to the API; throws an Error carrying the server's message on failure.
+    async function postJson(path, body) {
+        const response = await fetch(`${BASE_URL}${path}`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                user_id: currentUser.id,
-                balance: currentBalance.toFixed(2)
-            }),
-        }).catch(error => console.error('Error updating wallet:', error));
-    }
-
-    function updateEmergencyFundBalance(amount, isAddition = true) {
-        const currentUser = JSON.parse(localStorage.getItem("currentUser"));
-        if (!currentUser) return;
-        
-        // Get current balance from localStorage
-        let currentBalance = parseFloat(localStorage.getItem(`emergency_fund_${currentUser.id}`)) || 0;
-        
-        // Update balance
-        if (isAddition) {
-            currentBalance += parseFloat(amount);
-        } else {
-            currentBalance -= parseFloat(amount);
-            if (currentBalance < 0) currentBalance = 0; // Prevent negative balance
-        }
-        
-        // Update localStorage
-        localStorage.setItem(`emergency_fund_${currentUser.id}`, currentBalance.toFixed(2));
-        
-        // Update display
-        displayEmergencyFundBalance();
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || data.message || 'Request failed');
+        return data;
     }
 
     function initializeBalances() {
@@ -365,9 +314,6 @@ document.addEventListener("DOMContentLoaded", function () {
                 walletLoaded = true;
                 displayWalletBalance();
                 
-                // Hide loading toast and show success
-                hideToast(loadingToast);
-                showToastSuccess("💰 Financial data loaded successfully!");
             })
             .catch(error => {
                 console.error('Error fetching wallet balance:', error);
@@ -773,8 +719,9 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
 
-        // Validate category - only allow values from the database ENUM
-        const validCategories = ['Salary', 'Debt Taken', 'Investments Relieved', 'From Emergency', 'Other'];
+        // Categories a user can add by hand. Debts, investments and transfers create
+        // their own entries from their own pages.
+        const validCategories = ['Salary', 'From Emergency', 'Other'];
         if (!categoryInput.value || !validCategories.includes(categoryInput.value)) {
             showToastWarning("📄 Please select a valid category from the dropdown!");
             return;
@@ -795,41 +742,18 @@ document.addEventListener("DOMContentLoaded", function () {
             description: descriptionInput.value || "No description"
         };
 
-        fetch(`${BASE_URL}/add-credit`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(creditData),
-        })
-        .then(response => {
-            if (!response.ok) throw new Error('Network response was not ok');
-            return response.json();
-        })
-        .then(data => {
-            // Update wallet balance
-            updateWalletBalance(amountInput.value, true);
-            
-            // If the category is "From Emergency", update emergency fund balance
-            if (categoryInput.value === "From Emergency") {
-                updateEmergencyFundBalance(amountInput.value, false);
-            }
-            
-            // Reset form
+        postJson('/add-credit', creditData)
+        .then(() => {
             creditForm.reset();
             setTodayDate("entry-date");
-            
-            // Close modal
             closeModal(creditModal);
-            
-            // Reload transactions
+            initializeBalances();
             loadRecentTransactions();
-            
             showToastSuccess("💰 Credit entry added successfully!");
         })
         .catch(error => {
             console.error('Error saving credit entry:', error);
-            showToastError("❌ Failed to save entry. Please try again.");
+            showToastError(`❌ ${error.message}`);
         });
     }
 
@@ -868,48 +792,18 @@ document.addEventListener("DOMContentLoaded", function () {
             description: descriptionInput.value || ''
         };
 
-        fetch(`${BASE_URL}/add-debit`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(debitData),
-        })
-        .then(response => {
-            if (!response.ok) throw new Error('Network response was not ok');
-            return response.json();
-        })
-        .then(data => {
-            // Update wallet balance (deduct from wallet)
-            updateWalletBalance(amount, false);
-            
-            // Check if category is "Emergency" to update emergency fund
-            if (categoryInput.value === "Emergency") {
-                // Update emergency fund balance from the response if available
-                if (data.emergency_balance !== undefined) {
-                    localStorage.setItem(`emergency_fund_${currentUser.id}`, data.emergency_balance.toFixed(2));
-                    displayEmergencyFundBalance();
-                } else {
-                    // Fallback to local update
-                    updateEmergencyFundBalance(amount, true);
-                }
-            }
-            
-            // Reset form
+        postJson('/add-debit', debitData)
+        .then(() => {
             debitForm.reset();
             setTodayDate("debit-date");
-            
-            // Close modal
             closeModal(debitModal);
-            
-            // Reload transactions
+            initializeBalances();
             loadRecentTransactions();
-            
             showToastSuccess("💸 Debit entry added successfully!");
         })
         .catch(error => {
             console.error('Error saving debit entry:', error);
-            showToastError("❌ Failed to save entry. Please try again.");
+            showToastError(`❌ ${error.message}`);
         });
     }
 
@@ -932,61 +826,33 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
     
-        // Only allow valid categories for emergency fund
-        const validCreditCategory = 'From Emergency';
-        const validDebitCategory = 'Emergency';
-        const amount = parseFloat(amountInput.value).toFixed(2);
-        const transactionData = {
-            user_id: currentUser.id,
-            amount: amount,
+        const amount = parseFloat(amountInput.value);
+        if (!(amount > 0)) {
+            showToastWarning("⚠️ Please enter an amount greater than zero!");
+            return;
+        }
+        if (action === 'withdraw' && amount > getEmergencyFundBalance()) {
+            showToastError('⛔ You cannot withdraw more than the available emergency fund balance!');
+            return;
+        }
+
+        postJson(action === 'add' ? '/emergency-fund/deposit' : '/emergency-fund/withdraw', {
+            amount: amount.toFixed(2),
             entry_date: dateInput.value,
             description: `Emergency Fund ${action === 'add' ? 'Contribution' : 'Withdrawal'}`,
-            category: action === 'add' ? validDebitCategory : validCreditCategory
-        };
-    
-        // First, create the transaction
-        fetch(`${BASE_URL}/${action === 'add' ? 'add-debit' : 'add-credit'}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(transactionData),
         })
-        .then(response => {
-            if (!response.ok) throw new Error('Transaction failed');
-            return response.json();
-        })
-        .then(data => {
-            // Update local balances
-            if (action === 'add') {
-                // Deduct from wallet
-                updateWalletBalance(amount, false);
-            } else {
-                // Add to wallet
-                updateWalletBalance(amount, true);
-            }
-            // Sync balances from backend
+        .then(() => {
             initializeBalances();
-            // Reset form and close modal
             emergencyForm.reset();
             document.getElementById("addFund").checked = true;
             closeModal(emergencyModal);
-            // Reload transactions
             loadRecentTransactions();
             showToastSuccess(`🐷 Emergency fund ${action === 'add' ? 'contribution' : 'withdrawal'} successful!`);
         })
         .catch(error => {
             console.error('Error:', error);
-            showToastError("❌ Transaction failed. Please try again.");
+            showToastError(`❌ ${error.message}`);
         });
-
-        if (action === 'withdraw') {
-            const currentEmergencyBalance = getEmergencyFundBalance();
-            if (parseFloat(amount) > currentEmergencyBalance) {
-                showToastError('⛔ You cannot withdraw more than the available emergency fund balance!');
-                return;
-            }
-        }
     }
     // --- EVENT LISTENERS ---
     // Add Button Functionality
@@ -1050,18 +916,8 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     });
 
-    // Logout
-    logoutBtn.addEventListener('click', function() {
-        // Clear user data from localStorage
-        localStorage.removeItem("currentUser");
-        // Redirect to login page
-        window.location.href = "../Loginpage/Index.html";
-    });
+    // Logout is handled by utils/auth.js for every .logout-btn / #logout-btn.
 
     // Initialize date pickers
     initializeDatePickers();
-
-    // Initialize balances
-    initializeBalances();
-    loadRecentTransactions();
 });

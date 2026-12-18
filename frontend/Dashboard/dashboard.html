@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Login check + adds the login token to API requests. Must load first. -->
+    <script src="../utils/auth.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
@@ -29,34 +31,6 @@
     <link rel="stylesheet" href="../utils/theme.css">
     <link rel="stylesheet" href="Dashboard_style.css">
 
-    <!-- Auth gate -->
-    <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const isAuthenticated = localStorage.getItem('isAuthenticated');
-            const currentUser = localStorage.getItem('currentUser');
-            if (!isAuthenticated || !currentUser) {
-                window.location.href = '/Loginpage/index.html';
-                return;
-            }
-            try {
-                const user = JSON.parse(currentUser);
-                document.querySelectorAll('.user-name, #user-name').forEach(el => el.textContent = user.name || 'User');
-                document.querySelectorAll('.user-email, #user-email').forEach(el => el.textContent = user.email || '');
-
-                const originalFetch = window.fetch;
-                window.fetch = function (url, options = {}) {
-                    options.headers = options.headers || {};
-                    options.headers['x-session-data'] = currentUser;
-                    return originalFetch(url, options);
-                };
-            } catch (e) {
-                console.error('Error parsing user data:', e);
-                localStorage.removeItem('currentUser');
-                localStorage.removeItem('isAuthenticated');
-                window.location.href = '/Loginpage/index.html';
-            }
-        });
-    </script>
 </head>
 <body>
     <!-- Floating Sidebar -->
@@ -279,8 +253,6 @@
                         <label for="entry-category">Category</label>
                         <select id="entry-category" class="form-control" required>
                             <option value="Salary">Salary</option>
-                            <option value="Debt Taken">Debt Taken</option>
-                            <option value="Investments Relieved">Investments Relieved</option>
                             <option value="From Emergency">From Emergency</option>
                             <option value="Other">Other</option>
                         </select>

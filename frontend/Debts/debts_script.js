@@ -270,55 +270,6 @@ if (slidingSection && mainContent) {
     });
 }
 
-// Function to update wallet balance in localStorage
-function updateWalletBalanceLocal(amount, isAddition = true) {
-    const currentUser = JSON.parse(localStorage.getItem("currentUser"));
-    if (!currentUser) return;
-
-    // Get current balance
-    let currentBalance = parseFloat(
-        localStorage.getItem(`wallet_balance_${currentUser.id}`) || 0
-    );
-
-    // Update the balance
-    if (isAddition) {
-        currentBalance += parseFloat(amount);
-    } else {
-        currentBalance -= parseFloat(amount);
-    }
-
-    // Save to localStorage
-    localStorage.setItem(
-        `wallet_balance_${currentUser.id}`,
-        currentBalance.toFixed(2)
-    );
-
-    // Update display if wallet is open
-    const balanceDisplay = document.getElementById("wallet-balance");
-    if (balanceDisplay) {
-        balanceDisplay.textContent = `₹${currentBalance.toFixed(2)}`;
-    }
-}
-
-// Function to get wallet balance from localStorage
-function getWalletBalance() {
-    const currentUser = JSON.parse(localStorage.getItem("currentUser"));
-    if (!currentUser) return 0;
-
-    // Get or initialize wallet balance
-    return parseFloat(
-        localStorage.getItem(`wallet_balance_${currentUser.id}`) || 0
-    );
-}
-
-// Function to display wallet balance
-function displayWalletBalance() {
-    const balanceDisplay = document.getElementById("wallet-balance");
-    if (balanceDisplay) {
-        balanceDisplay.textContent = `₹${getWalletBalance().toFixed(2)}`;
-    }
-}
-
 // Format date to YYYY-MM-DD
 function formatDate(date) {
     const d = new Date(date);
@@ -843,7 +794,7 @@ function showDebtDetails(debt) {
     });
 
     // Calculate total amount (principal + interest)
-    const totalAmount = parseFloat(debt.amount) + parseFloat(debt.current_interest || 0);
+    const totalAmount = Number(debt.total_amount) || 0;
 
     // Create modal content
     const modalContent = `
@@ -1194,11 +1145,10 @@ function loadRecentTransactions() {
     }
 
     fetch(`${BASE_URL}/user-debt-transactions/${currentUser.id}`)
-        .then((response) => {
-            if (!response.ok) {
-                throw new Error("Network response was not ok");
-            }
-            return response.json();
+        .then(async (response) => {
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(body.error || body.message || "Request failed");
+            return body;
         })
         .then((data) => {
             if (data.success) {
@@ -1338,18 +1288,15 @@ document.getElementById("save-entry")?.addEventListener("click", function() {
         },
         body: JSON.stringify(debtData),
     })
-        .then((response) => {
-            if (!response.ok) {
-                throw new Error("Network response was not ok");
-            }
-            return response.json();
+        .then(async (response) => {
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(body.error || body.message || "Request failed");
+            return body;
         })
         .then((data) => {
             console.log("Debt Received Successfully:", data);
             showToastSuccess("💰 Debt received successfully!");
 
-            // Update wallet balance locally
-            updateWalletBalanceLocal(amountInput.value, true);
 
             // Reset form fields
             amountInput.value = "";
@@ -1365,7 +1312,7 @@ document.getElementById("save-entry")?.addEventListener("click", function() {
         })
         .catch((error) => {
             console.error("Error saving debt entry:", error);
-            showToastError("❌ Failed to save debt entry. Please try again.");
+            showToastError(`❌ ${error.message}`);
         });
 });
 
@@ -1406,7 +1353,7 @@ document.getElementById("save-debit")?.addEventListener("click", function() {
         user_id: currentUser.id,
         amount: parseFloat(amountInput.value).toFixed(2),
         interest_rate: interestInput ? parseFloat(interestInput.value || 0).toFixed(2) : 0,
-        interest_type: document.querySelector('input[name="interest-type"]:checked')?.value || "simple",
+        interest_type: document.querySelector('input[name="debit-interest-type"]:checked')?.value || "simple",
         start_date: startDateInput.value,
         due_date: dueDateInput.value,
         description: descriptionInput ? descriptionInput.value : "",
@@ -1422,18 +1369,15 @@ document.getElementById("save-debit")?.addEventListener("click", function() {
         },
         body: JSON.stringify(debtData),
     })
-        .then((response) => {
-            if (!response.ok) {
-                throw new Error("Network response was not ok");
-            }
-            return response.json();
+        .then(async (response) => {
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(body.error || body.message || "Request failed");
+            return body;
         })
         .then((data) => {
             console.log("Debt Given Successfully:", data);
             showToastSuccess("💸 Debt given successfully!");
 
-            // Update wallet balance locally
-            updateWalletBalanceLocal(amountInput.value, false);
 
             // Reset form fields
             amountInput.value = "";
@@ -1449,7 +1393,7 @@ document.getElementById("save-debit")?.addEventListener("click", function() {
         })
         .catch((error) => {
             console.error("Error saving debt entry:", error);
-            showToastError("❌ Failed to save debt entry. Please try again.");
+            showToastError(`❌ ${error.message}`);
         });
 });
 
@@ -1551,8 +1495,7 @@ document.getElementById("save-collection")?.addEventListener("click", async func
             loadDebts();
         })
         .catch((error) => {
-            // Show a user-friendly error message
-            showToastSuccess("✅ Transaction occurred Successfully. Please refresh the page to see the changes.");
+            showToastError(`❌ ${error.message}`);
             // Log the technical error for debugging
             console.error('Error in collect/return debt:', error);
         })
@@ -1681,10 +1624,6 @@ function updateProfileIcon(user) {
     }
 }
 
-function getCurrentUser() {
-    return JSON.parse(localStorage.getItem("currentUser"));
-}
-
 // Function to populate the debt select dropdown
 function populateDebtSelect() {
     const debtSelect = document.getElementById("debt-select");
@@ -1703,24 +1642,9 @@ function populateDebtSelect() {
         return;
     }
 
-    // Add active debts to the dropdown with total remaining amount
+    // Add active debts to the dropdown with total remaining amount (from the server)
     activeDebts.forEach(debt => {
-        // Calculate current interest
-        const today = new Date();
-        const startDate = new Date(debt.start_date);
-        const timeDiff = Math.max(0, (today - startDate) / (1000 * 60 * 60 * 24));
-        let currentInterest = 0;
-
-        if (debt.interest_rate > 0) {
-            if (debt.interest_type === "simple") {
-                currentInterest = debt.amount * (debt.interest_rate / 100) * (timeDiff / 365);
-            } else {
-                currentInterest = debt.amount * Math.pow(1 + debt.interest_rate / 100, timeDiff / 365) - debt.amount;
-            }
-        }
-
-        const remainingPrincipal = parseFloat(debt.remaining_amount || debt.amount);
-        const totalRemaining = remainingPrincipal + currentInterest;
+        const totalRemaining = Number(debt.total_amount) || 0;
 
         const option = document.createElement("option");
         option.value = debt.id;
@@ -1728,15 +1652,15 @@ function populateDebtSelect() {
         debtSelect.appendChild(option);
     });
 
-    // Add event listener for selection changes
-    debtSelect.addEventListener("change", function() {
+    // (onchange, not addEventListener, so re-populating does not stack handlers)
+    debtSelect.onchange = function() {
         const selectedDebtId = this.value;
         const selectedDebt = window.loadedDebts.find(debt => debt.id == selectedDebtId);
         
         if (selectedDebt) {
             updateDebtDetails(selectedDebt);
         }
-    });
+    };
 }
 
 // Function to update debt details display
@@ -1744,25 +1668,10 @@ function updateDebtDetails(debt) {
     const detailsContainer = document.getElementById("debt-details");
     if (!detailsContainer) return;
 
-    // Calculate current interest
-    const today = new Date();
-    const startDate = new Date(debt.start_date);
-    const dueDate = new Date(debt.due_date);
-    
-    const timeDiff = Math.max(0, (today - startDate) / (1000 * 60 * 60 * 24));
-    let currentInterest = 0;
-
-    if (debt.interest_rate > 0) {
-        if (debt.interest_type === "simple") {
-            currentInterest = debt.amount * (debt.interest_rate / 100) * (timeDiff / 365);
-        } else {
-            currentInterest = debt.amount * Math.pow(1 + debt.interest_rate / 100, timeDiff / 365) - debt.amount;
-        }
-    }
-
-    // Calculate total remaining (principal + interest)
-    const remainingPrincipal = parseFloat(debt.remaining_amount || debt.amount);
-    const totalRemaining = remainingPrincipal + currentInterest;
+    // Figures calculated by the server
+    const currentInterest = Number(debt.current_interest) || 0;
+    const remainingPrincipal = Number(debt.remaining_amount ?? debt.amount) || 0;
+    const totalRemaining = Number(debt.total_amount) || remainingPrincipal + currentInterest;
 
     // Update the details display
     document.getElementById("original-amount").textContent = `₹${parseFloat(debt.amount).toFixed(2)}`;
@@ -1840,10 +1749,3 @@ function updateRadioStyle(radio) {
     }
 }
 
-document.querySelector('.logout-btn').addEventListener('click', function() {
-    // Clear user data from localStorage
-    localStorage.removeItem('currentUser');
-    
-    // Redirect to login page
-    window.location.href = '../Loginpage/Index.html';
-});

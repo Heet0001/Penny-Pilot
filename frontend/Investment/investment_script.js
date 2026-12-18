@@ -983,45 +983,6 @@ function showErrorMessage(message) {
   }
 }
 
-// Function to reset sell stock form
-function resetSellStockForm() {
-  const form = document.getElementById('sell-stock-form');
-  if (form) {
-    form.reset();
-    // Clear all dataset attributes
-    delete form.dataset.investmentId;
-    delete form.dataset.buyPrice;
-    delete form.dataset.currentPrice;
-    delete form.dataset.maxQuantity;
-    delete form.dataset.stockName;
-  }
-  
-  // Hide stock details section
-  const stockDetails = document.querySelector('.stock-details');
-  if (stockDetails) {
-    stockDetails.style.display = 'none';
-  }
-  
-  // Reset form inputs
-  const stockInput = document.getElementById('sell-stock-input');
-  const quantityInput = document.getElementById('sell-quantity');
-  const sellPriceInput = document.getElementById('sell-price');
-  const expectedReturn = document.getElementById('expected-return');
-  const holdingsDetails = document.getElementById('current-holdings-details');
-  
-  if (stockInput) stockInput.value = '';
-  if (quantityInput) {
-    quantityInput.value = '';
-    quantityInput.disabled = true;
-  }
-  if (sellPriceInput) {
-    sellPriceInput.value = '';
-    sellPriceInput.readOnly = true;
-  }
-  if (expectedReturn) expectedReturn.value = '₹0.00';
-  if (holdingsDetails) holdingsDetails.innerHTML = '';
-}
-
 // Function to refresh charts after data updates
 function refreshChartsAndUI() {
   // Destroy existing charts to prevent canvas reuse issues
@@ -2200,17 +2161,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Add logout button event listener
-  const logoutBtn = document.querySelector('.logout-btn');
-  if (logoutBtn) {
-    logoutBtn.addEventListener('click', function() {
-      // Clear user data from localStorage
-      localStorage.removeItem('currentUser');
-      
-      // Redirect to login page
-      window.location.href = '../Loginpage/Index.html';
-    });
-  }
+  // Logout is handled by utils/auth.js.
 
   // Clean up when the page is unloaded
   window.addEventListener("beforeunload", () => {

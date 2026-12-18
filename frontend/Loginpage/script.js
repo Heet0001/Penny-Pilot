@@ -106,16 +106,16 @@ if (signUpForm) {
             },
             body: JSON.stringify({ name, email, password })
         })
-        .then(response => response.json())
-        .then(data => {
-            if (data.message) {
-                alert(data.message);
+        .then(async response => ({ ok: response.ok, data: await response.json().catch(() => ({})) }))
+        .then(({ ok, data }) => {
+            if (ok) {
+                alert(data.message || 'Account created. Please sign in.');
                 setAuthPanel('signin');
                 document.getElementById('signup-name').value = '';
                 document.getElementById('signup-email').value = '';
                 document.getElementById('signup-password').value = '';
             } else {
-                alert(data.error);
+                alert(data.error || 'Sign up failed. Please try again.');
             }
         })
         .catch(error => {
@@ -154,28 +154,9 @@ if (signInForm) {
             return data;
         })
         .then(data => {
-            if (data.user) {
-                // Wipe stale per-user caches from any *previous* user before logging this one in.
-                // Without this, wallet/emergency balances briefly flash the previous user's values.
-                try {
-                    const newUserId = String(data.user.id);
-                    const keysToInspect = [];
-                    for (let i = 0; i < localStorage.length; i++) {
-                        const key = localStorage.key(i);
-                        if (!key) continue;
-                        if (
-                            key.startsWith('wallet_balance_') ||
-                            key.startsWith('emergency_fund_')
-                        ) {
-                            const ownerId = key.split('_').pop();
-                            if (ownerId !== newUserId) keysToInspect.push(key);
-                        }
-                    }
-                    keysToInspect.forEach((k) => localStorage.removeItem(k));
-                } catch (cleanupErr) {
-                    console.warn('Cache cleanup failed:', cleanupErr);
-                }
-
+            if (data.user && data.token) {
+                clearStoredSession();
+                localStorage.setItem('authToken', data.token);
                 localStorage.setItem('currentUser', JSON.stringify(data.user));
                 localStorage.setItem('isAuthenticated', 'true');
 
@@ -191,11 +172,20 @@ if (signInForm) {
     });
 }
 
-// Logout functionality - FIXED
-function logout() {
-    // Clear localStorage
+// Removes the login token and anything an older version cached in the browser.
+function clearStoredSession() {
+    const extra = ['allClients', 'clientsTransferData', 'clientsTransferredToWallet', 'last_transfer_success', 'userData'];
+    Object.keys(localStorage).forEach((k) => {
+        if (/^(wallet_balance_|emergency_fund_)/.test(k) || extra.includes(k)) localStorage.removeItem(k);
+    });
+    localStorage.removeItem('authToken');
     localStorage.removeItem('currentUser');
     localStorage.removeItem('isAuthenticated');
+}
+
+// Logout functionality
+function logout() {
+    clearStoredSession();
     
     // Optional: Notify server about logout
     fetch(`${BASE_URL}/logout`, {
@@ -222,7 +212,7 @@ function checkLoginStatus() {
     const isAuthenticated = localStorage.getItem('isAuthenticated');
     const currentUser = localStorage.getItem('currentUser');
     
-    if (!isAuthenticated || !currentUser) {
+    if (!isAuthenticated || !currentUser || !localStorage.getItem('authToken')) {
         // Redirect to login page if not logged in
         window.location.href = '/Loginpage/index.html';
         return null;

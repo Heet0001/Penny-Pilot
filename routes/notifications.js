@@ -1,66 +1,34 @@
-// Notifications + reminders routes
-// Mounted at /api/notifications in server.js
-
+// In-app notifications (bell icon), mounted at /api/notifications.
 import express from 'express';
+import { asyncHandler, parseId } from '../lib/http.js';
 
-export function createNotificationsRouter({ db, checkAuth }) {
+export function createNotificationsRouter({ pool, requireAuth }) {
   const router = express.Router();
-  router.use(checkAuth);
+  router.use(requireAuth);
 
-  router.get('/', (req, res) => {
-    const userId = req.user.id;
-    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
-    db.query(
-      `SELECT * FROM notifications
-       WHERE user_id = ?
-       ORDER BY created_at DESC
-       LIMIT ?`,
-      [userId, limit],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        const unreadCount = rows.filter((r) => !r.is_read).length;
-        res.json({ success: true, notifications: rows, unread_count: unreadCount });
-      }
-    );
-  });
+  router.get('/', asyncHandler(async (req, res) => {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const [rows] = await pool.query(
+      'SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?', [req.user.id, limit]);
+    const [[{ unread }]] = await pool.query(
+      'SELECT COUNT(*) AS unread FROM notifications WHERE user_id = ? AND is_read = 0', [req.user.id]);
+    res.json({ success: true, notifications: rows, unread_count: Number(unread) });
+  }));
 
-  router.put('/:id/read', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    db.query(
-      `UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?`,
-      [id, userId],
-      (err) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.put('/read-all', asyncHandler(async (req, res) => {
+    await pool.query('UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0', [req.user.id]);
+    res.json({ success: true });
+  }));
 
-  router.put('/read-all', (req, res) => {
-    const userId = req.user.id;
-    db.query(
-      `UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0`,
-      [userId],
-      (err) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.put('/:id/read', asyncHandler(async (req, res) => {
+    await pool.query('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?', [parseId(req.params.id), req.user.id]);
+    res.json({ success: true });
+  }));
 
-  router.delete('/:id', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    db.query(
-      `DELETE FROM notifications WHERE id = ? AND user_id = ?`,
-      [id, userId],
-      (err) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.delete('/:id', asyncHandler(async (req, res) => {
+    await pool.query('DELETE FROM notifications WHERE id = ? AND user_id = ?', [parseId(req.params.id), req.user.id]);
+    res.json({ success: true });
+  }));
 
   return router;
 }

@@ -18,7 +18,6 @@ let hrPayslips = [];
 function authHeaders() {
     return {
         'Content-Type': 'application/json',
-        'x-session-data': JSON.stringify(hrUser),
     };
 }
 

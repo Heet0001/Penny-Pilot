@@ -1,86 +1,77 @@
--- PENNY PILOT UNIFIED DATABASE SCHEMA
--- This file contains all the necessary tables for the Penny Pilot application
--- including client management functionality
+-- =============================================================================
+-- PENNY PILOT DATABASE SCHEMA
+-- Single source of truth for all tables. Safe to run more than once.
+-- Usually you do not run this by hand: `npm run db:setup` runs it against the
+-- database in .env and also upgrades databases created by older versions.
+-- =============================================================================
 
-CREATE DATABASE IF NOT EXISTS penny_pilot;
-USE penny_pilot;
-
--- ============================
--- USER MANAGEMENT
--- ============================
-
--- Main users table
+-- ---------------------------------------------------------------- users
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
     email VARCHAR(100) NOT NULL UNIQUE,
-    password VARCHAR(100) NOT NULL,
+    password VARCHAR(100) NOT NULL,                 -- bcrypt hash
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
--- ============================
--- FINANCIAL ENTRIES
--- ============================
-
--- Credit entries (income)
+-- ---------------------------------------------------------------- ledger
+-- Every change to a wallet is recorded as one credit (money in) or debit (money out).
 CREATE TABLE IF NOT EXISTS credit_entries (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     amount DECIMAL(10, 2) NOT NULL,
-    category ENUM('Salary', 'Debt Taken', 'Investments Relieved', 'From Emergency', 'Other', 'Debt Given', 'Money Transfer') NOT NULL,
+    category ENUM('Salary', 'Debt Taken', 'Investments Relieved', 'From Emergency', 'Other', 'Debt Given',
+                  'Money Transfer', 'Debt Collected', 'Business Transfer') NOT NULL,
     entry_date DATE NOT NULL,
     description TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_credit_entries_user_date (user_id, entry_date),
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Debit entries (expenses)
 CREATE TABLE IF NOT EXISTS debit_entries (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     recipient_id INT NULL,
     amount DECIMAL(10, 2) NOT NULL,
-    category ENUM('Food', 'Transport', 'Entertainment', 'Bills', 'Emergency', 'Other', 'Debt Given', 'Debt Taken', 'Payroll', 'Inventory Purchase', 'Money Transfer') NOT NULL,
+    category ENUM('Food', 'Transport', 'Entertainment', 'Bills', 'Emergency', 'Other', 'Debt Given', 'Debt Taken',
+                  'Payroll', 'Inventory Purchase', 'Money Transfer', 'Investment', 'Debt Repaid') NOT NULL,
     entry_date DATE NOT NULL,
     description TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_debit_entries_user_date (user_id, entry_date),
     FOREIGN KEY (user_id) REFERENCES users(id),
     FOREIGN KEY (recipient_id) REFERENCES users(id)
 );
 
--- ============================
--- WALLET AND EMERGENCY FUND
--- ============================
-
--- Wallet balance
+-- ---------------------------------------------------------------- balances (one row per user)
 CREATE TABLE IF NOT EXISTS wallet (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     balance DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_wallet_user (user_id),
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Emergency fund
 CREATE TABLE IF NOT EXISTS emergency_fund (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
     balance DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
     last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_emergency_user (user_id),
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- ============================
--- DEBT MANAGEMENT
--- ============================
-
--- Debts
+-- ---------------------------------------------------------------- debts
+-- remaining_amount = principal still owed; accrued_interest = unpaid interest up to
+-- interest_accrued_until. See lib/debts.js for the math.
 CREATE TABLE IF NOT EXISTS debts (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL, 
+    user_id INT NOT NULL,
     amount DECIMAL(10, 2) NOT NULL,
     interest_rate DECIMAL(5, 2) DEFAULT 0,
     interest_type ENUM('simple', 'compound') DEFAULT 'simple',
@@ -91,12 +82,14 @@ CREATE TABLE IF NOT EXISTS debts (
     status ENUM('active', 'partially_paid', 'fully_paid') DEFAULT 'active',
     debt_type ENUM('given', 'received') NOT NULL,
     remaining_amount DECIMAL(10, 2),
+    accrued_interest DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    interest_accrued_until DATE NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_debts_user_status (user_id, status),
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Debt transactions
 CREATE TABLE IF NOT EXISTS debt_transactions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     debt_id INT NOT NULL,
@@ -110,11 +103,7 @@ CREATE TABLE IF NOT EXISTS debt_transactions (
     FOREIGN KEY (debt_id) REFERENCES debts(id)
 );
 
--- ============================
--- INVESTMENT MANAGEMENT
--- ============================
-
--- Stock investments
+-- ---------------------------------------------------------------- investments
 CREATE TABLE IF NOT EXISTS stock_investments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -129,14 +118,11 @@ CREATE TABLE IF NOT EXISTS stock_investments (
     status ENUM('active', 'sold') NOT NULL DEFAULT 'active',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_stock_investments_user_status (user_id, status),
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- ============================
--- MONEY TRANSFER
--- ============================
-
--- Money transfers
+-- ---------------------------------------------------------------- money transfers
 CREATE TABLE IF NOT EXISTS money_transfers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     sender_id INT NOT NULL,
@@ -151,15 +137,13 @@ CREATE TABLE IF NOT EXISTS money_transfers (
     is_recurring BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_money_transfers_sender (sender_id),
+    INDEX idx_money_transfers_recipient (recipient_id),
     FOREIGN KEY (sender_id) REFERENCES users(id),
     FOREIGN KEY (recipient_id) REFERENCES users(id)
 );
 
--- ============================
--- CLIENT MANAGEMENT (CRM)
--- ============================
-
--- Customers/Clients
+-- ---------------------------------------------------------------- clients (CRM)
 CREATE TABLE IF NOT EXISTS customers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     customer_type ENUM('individual', 'business') DEFAULT 'individual',
@@ -180,24 +164,28 @@ CREATE TABLE IF NOT EXISTS customers (
     created_by INT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_customers_created_by (created_by),
+    INDEX idx_customers_owner_email (created_by, email),
     FOREIGN KEY (created_by) REFERENCES users(id)
 );
 
--- Client transactions
+-- Client income/expenses make up the business balance. client_id becomes NULL if the
+-- client is deleted, so the business balance does not change retroactively.
 CREATE TABLE IF NOT EXISTS client_transactions (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    client_id INT NOT NULL,
+    client_id INT NULL,
     transaction_type ENUM('income', 'expense') NOT NULL,
     amount DECIMAL(12, 2) NOT NULL,
     description TEXT,
     transaction_date DATE NOT NULL,
     created_by INT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (client_id) REFERENCES customers(id),
+    INDEX idx_client_transactions_client (client_id),
+    INDEX idx_client_transactions_owner (created_by),
+    CONSTRAINT fk_client_transactions_client FOREIGN KEY (client_id) REFERENCES customers(id) ON DELETE SET NULL,
     FOREIGN KEY (created_by) REFERENCES users(id)
 );
 
--- Invoices
 CREATE TABLE IF NOT EXISTS invoices (
     id INT AUTO_INCREMENT PRIMARY KEY,
     client_id INT NOT NULL,
@@ -208,75 +196,26 @@ CREATE TABLE IF NOT EXISTS invoices (
     created_by INT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (client_id) REFERENCES customers(id),
+    INDEX idx_invoices_client (client_id),
+    INDEX idx_invoices_owner (created_by),
+    FOREIGN KEY (client_id) REFERENCES customers(id) ON DELETE CASCADE,
     FOREIGN KEY (created_by) REFERENCES users(id)
 );
 
--- ============================
--- INDEXES FOR PERFORMANCE
--- ============================
-
--- Add indexes for frequently queried columns
-CREATE INDEX idx_credit_entries_user_date ON credit_entries(user_id, entry_date);
-CREATE INDEX idx_debit_entries_user_date ON debit_entries(user_id, entry_date);
-CREATE INDEX idx_debts_user_status ON debts(user_id, status);
-CREATE INDEX idx_stock_investments_user_status ON stock_investments(user_id, status);
-CREATE INDEX idx_money_transfers_sender ON money_transfers(sender_id);
-CREATE INDEX idx_money_transfers_recipient ON money_transfers(recipient_id);
-CREATE INDEX idx_customers_created_by ON customers(created_by);
-CREATE INDEX idx_client_transactions_client ON client_transactions(client_id);
-CREATE INDEX idx_invoices_client ON invoices(client_id);
-
--- ============================
--- SAMPLE DATA (OPTIONAL)
--- ============================
-
--- Insert a sample user for testing
-INSERT IGNORE INTO users (name, email, password) VALUES 
-('John Doe', 'john@example.com', 'password123'),
-('Jane Smith', 'jane@example.com', 'password456');
-
--- Insert sample wallet and emergency fund records
-INSERT IGNORE INTO wallet (user_id, balance) VALUES 
-(1, 50000.00),
-(2, 25000.00);
-
-INSERT IGNORE INTO emergency_fund (user_id, balance) VALUES 
-(1, 10000.00),
-(2, 5000.00);
-
--- Insert sample clients
-INSERT IGNORE INTO customers (
-    customer_type, company_name, email, phone, address, city, state, 
-    customer_status, credit_limit, payment_terms, created_by
-) VALUES 
-(
-    'business', 'TechCorp Solutions', 'contact@techcorp.com', '+91-9876543210', 
-    '123 Tech Street', 'Bangalore', 'Karnataka', 'active', 100000, 'Net 30', 1
-),
-(
-    'individual', NULL, 'rajesh.kumar@email.com', '+91-8765432109', 
-    '456 Business Lane', 'Mumbai', 'Maharashtra', 'active', 50000, 'Net 15', 1
+-- Money moved from the business balance into the personal wallet.
+CREATE TABLE IF NOT EXISTS business_transfers (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    amount DECIMAL(12, 2) NOT NULL,
+    transfer_date DATE NOT NULL,
+    credit_entry_id INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_business_transfers_user (user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (credit_entry_id) REFERENCES credit_entries(id)
 );
 
--- Update customers table to add first_name and last_name for individual client
-UPDATE customers SET first_name = 'Rajesh', last_name = 'Kumar' WHERE id = 2;
-
--- Insert sample client transactions
-INSERT IGNORE INTO client_transactions (client_id, transaction_type, amount, description, transaction_date, created_by) VALUES 
-(1, 'income', 50000.00, 'Web development project', '2024-01-15', 1),
-(2, 'income', 25000.00, 'Consulting services', '2024-01-20', 1);
-
--- Insert sample invoices
-INSERT IGNORE INTO invoices (client_id, amount, description, due_date, status, created_by) VALUES 
-(1, 75000.00, 'Monthly maintenance contract', '2024-02-15', 'sent', 1),
-(2, 15000.00, 'Additional consulting hours', '2024-02-10', 'draft', 1);
-
--- ============================
--- TEAM MANAGEMENT & PAYROLL
--- ============================
-
--- Team members (extended with full HR fields - replaces older slimmer version)
+-- ---------------------------------------------------------------- team / HR
 CREATE TABLE IF NOT EXISTS team_members (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -286,7 +225,6 @@ CREATE TABLE IF NOT EXISTS team_members (
     department VARCHAR(100),
     notes TEXT,
     status ENUM('active', 'inactive') DEFAULT 'active',
-    -- Extended HR profile
     employee_code VARCHAR(20),
     email VARCHAR(160),
     phone VARCHAR(40),
@@ -302,11 +240,11 @@ CREATE TABLE IF NOT EXISTS team_members (
     work_mode ENUM('onsite','remote','hybrid') DEFAULT 'onsite',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id),
-    INDEX idx_team_members_user (user_id)
+    INDEX idx_team_members_user (user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Payroll payment history (legacy - kept for back-compat with the old Team page)
+-- One row per salary payment (kept for the Team page history).
 CREATE TABLE IF NOT EXISTS payroll_history (
     id INT AUTO_INCREMENT PRIMARY KEY,
     team_member_id INT NOT NULL,
@@ -315,20 +253,15 @@ CREATE TABLE IF NOT EXISTS payroll_history (
     payment_date DATE NOT NULL,
     description TEXT,
     debit_entry_id INT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, 
-    FOREIGN KEY (team_member_id) REFERENCES team_members(id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id) REFERENCES users(id),
-    FOREIGN KEY (debit_entry_id) REFERENCES debit_entries(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_payroll_history_member (team_member_id),
     INDEX idx_payroll_history_user (user_id),
-    INDEX idx_payroll_history_date (payment_date)
+    INDEX idx_payroll_history_date (payment_date),
+    FOREIGN KEY (team_member_id) REFERENCES team_members(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (debit_entry_id) REFERENCES debit_entries(id)
 );
 
--- ============================
--- HR & PAYROLL (extended modules)
--- ============================
-
--- Per-day attendance for each team member
 CREATE TABLE IF NOT EXISTS attendance (
     id INT AUTO_INCREMENT PRIMARY KEY,
     team_member_id INT NOT NULL,
@@ -344,7 +277,6 @@ CREATE TABLE IF NOT EXISTS attendance (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Leave requests
 CREATE TABLE IF NOT EXISTS leaves (
     id INT AUTO_INCREMENT PRIMARY KEY,
     team_member_id INT NOT NULL,
@@ -363,7 +295,6 @@ CREATE TABLE IF NOT EXISTS leaves (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Performance appraisals
 CREATE TABLE IF NOT EXISTS appraisals (
     id INT AUTO_INCREMENT PRIMARY KEY,
     team_member_id INT NOT NULL,
@@ -380,7 +311,6 @@ CREATE TABLE IF NOT EXISTS appraisals (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Recruitment - Job postings
 CREATE TABLE IF NOT EXISTS job_postings (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -393,7 +323,6 @@ CREATE TABLE IF NOT EXISTS job_postings (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Recruitment - Applicants
 CREATE TABLE IF NOT EXISTS applicants (
     id INT AUTO_INCREMENT PRIMARY KEY,
     job_posting_id INT NOT NULL,
@@ -412,12 +341,13 @@ CREATE TABLE IF NOT EXISTS applicants (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Detailed monthly payslips with full breakdown
+-- One payslip per employee per month (pay_period = YYYY-MM). The unique key is what
+-- guarantees nobody is paid twice for the same month.
 CREATE TABLE IF NOT EXISTS payslips (
     id INT AUTO_INCREMENT PRIMARY KEY,
     team_member_id INT NOT NULL,
     user_id INT NOT NULL,
-    pay_period VARCHAR(7) NOT NULL,           -- YYYY-MM
+    pay_period VARCHAR(7) NOT NULL,
     working_days INT,
     days_present INT,
     basic DECIMAL(12,2) DEFAULT 0,
@@ -443,11 +373,7 @@ CREATE TABLE IF NOT EXISTS payslips (
     FOREIGN KEY (debit_entry_id) REFERENCES debit_entries(id)
 );
 
--- ============================
--- INVENTORY & PROCUREMENT
--- ============================
-
--- Suppliers / vendors
+-- ---------------------------------------------------------------- inventory
 CREATE TABLE IF NOT EXISTS suppliers (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -466,7 +392,6 @@ CREATE TABLE IF NOT EXISTS suppliers (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Products / inventory items
 CREATE TABLE IF NOT EXISTS products (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -490,7 +415,6 @@ CREATE TABLE IF NOT EXISTS products (
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
 );
 
--- Audit trail of every quantity change
 CREATE TABLE IF NOT EXISTS stock_movements (
     id INT AUTO_INCREMENT PRIMARY KEY,
     product_id INT NOT NULL,
@@ -507,7 +431,6 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- Purchase orders
 CREATE TABLE IF NOT EXISTS purchase_orders (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -528,7 +451,6 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
 );
 
--- Purchase order line items
 CREATE TABLE IF NOT EXISTS purchase_order_items (
     id INT AUTO_INCREMENT PRIMARY KEY,
     po_id INT NOT NULL,
@@ -542,11 +464,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_items (
     FOREIGN KEY (product_id) REFERENCES products(id)
 );
 
--- ============================
--- NOTIFICATIONS & REMINDERS
--- ============================
-
--- Scheduled reminders for upcoming due dates (debts, invoices, POs, etc.)
+-- ---------------------------------------------------------------- notifications
 CREATE TABLE IF NOT EXISTS reminders (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,
@@ -564,7 +482,6 @@ CREATE TABLE IF NOT EXISTS reminders (
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
--- In-app notifications surfaced via the bell icon
 CREATE TABLE IF NOT EXISTS notifications (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL,

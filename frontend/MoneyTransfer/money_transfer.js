@@ -6,7 +6,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const currentUser = JSON.parse(localStorage.getItem("currentUser"))
 
   if (!currentUser) {
-    window.location.href = "../Loginpage/Index.html"
+    window.location.href = "../Loginpage/index.html"
     return
   }
 
@@ -221,8 +221,7 @@ function hideAddOptions() {
 }
 
 function handleLogout() {
-  localStorage.removeItem("currentUser")
-  window.location.href = "../Loginpage/Index.html"
+  window.PennyAuth.logout()
 }
 
 async function sendMoneyTransfer() {
@@ -424,7 +423,7 @@ function displayPendingTransfers(transfers) {
       </div>
       <div class="transfer-info">
         <div class="transfer-header">
-          <span class="transfer-name">From: ${transfer.sender_name}</span>
+          <span class="transfer-name">From: ${escapeHtml(transfer.sender_name)}</span>
           <span class="transfer-amount" style="color: #00B894">+₹${formattedAmount}</span>
         </div>
         <div class="transfer-details">
@@ -432,7 +431,7 @@ function displayPendingTransfers(transfers) {
           <span class="transfer-date">${date}</span>
           <span class="transfer-status pending">pending</span>
         </div>
-        <div class="transfer-description">${transfer.description || ""}</div>
+        <div class="transfer-description">${escapeHtml(transfer.description || "")}</div>
       </div>
       <div class="transfer-actions">
         <button class="accept-btn" data-transfer-id="${transfer.id}">
@@ -547,7 +546,7 @@ function loadRecentTransfers() {
           </div>
           <div class="transfer-info">
             <div class="transfer-header">
-              <span class="transfer-name">From: ${otherParty}</span>
+              <span class="transfer-name">${isSent ? "To" : "From"}: ${escapeHtml(otherParty)}</span>
               <span class="transfer-amount" style="color: ${amountColor}">${amountPrefix}₹${formattedAmount}</span>
             </div>
             <div class="transfer-details">
@@ -555,7 +554,7 @@ function loadRecentTransfers() {
               <span class="transfer-date">${date}</span>
               <span class="transfer-status ${statusClass}">${transfer.status}</span>
             </div>
-            <div class="transfer-description">${transfer.description || ""}</div>
+            <div class="transfer-description">${escapeHtml(transfer.description || "")}</div>
           </div>
           ${transfer.status === "pending" && transfer.direction === "received" ? `
             <div class="transfer-actions">
@@ -963,7 +962,7 @@ function loadTransferHistory(type) {
             <div class="transfer-card-body">
               <div class="transfer-detail">
                 <span class="label">${type === "sent" ? "To" : "From"}:</span>
-                <span class="value">${otherParty}</span>
+                <span class="value">${escapeHtml(otherParty)}</span>
               </div>
               <div class="transfer-detail">
                 <span class="label">Date:</span>
@@ -980,7 +979,7 @@ function loadTransferHistory(type) {
               ${transfer.description ? `
                 <div class="transfer-description">
                   <span class="label">Description:</span>
-                  <span class="value">${transfer.description}</span>
+                  <span class="value">${escapeHtml(transfer.description)}</span>
                 </div>
               ` : ''}
             </div>

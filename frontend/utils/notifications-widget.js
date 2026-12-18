@@ -17,7 +17,7 @@
     }
 
     function authHeaders(user) {
-        return { 'Content-Type': 'application/json', 'x-session-data': JSON.stringify(user) };
+        return { 'Content-Type': 'application/json' }; // utils/auth.js adds the login token
     }
 
     async function api(method, path, body) {

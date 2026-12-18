@@ -12,23 +12,27 @@
 
 import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
-import { computePayslip } from '../routes/hr.js';
+import { computePayslip, previousPeriod, daysInPeriod } from '../lib/payroll.js';
 
-dotenv.config();
+dotenv.config({ path: new URL('../.env', import.meta.url) });
 
 const TARGET_USER_ID = Number(process.argv[2] || 1);
 
 const conn = await mysql.createConnection({
   host: process.env.MYSQLHOST,
+  port: process.env.MYSQLPORT ? Number(process.env.MYSQLPORT) : 3306,
+  ssl: process.env.MYSQLSSL === 'true' ? { rejectUnauthorized: true } : undefined,
+  decimalNumbers: true,
   user: process.env.MYSQLUSER,
   password: process.env.MYSQLPASSWORD,
   database: process.env.MYSQLDATABASE,
 });
 
 const today = new Date();
-const todaySql = today.toISOString().slice(0, 10);
-const currentPeriod = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-const workingDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+const todaySql = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+// The automatic payroll pays the month that just ended.
+const currentPeriod = previousPeriod(today);
+const workingDays = daysInPeriod(currentPeriod);
 
 function inr(n) { return '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
 
@@ -182,11 +186,10 @@ async function ensureWalletForPayroll(userId) {
        VALUES (?, ?, 'Other', ?, ?)`,
       [userId, topUp, todaySql, 'Demo seed top-up to enable payroll testing']
     );
-    if (w) {
-      await conn.query('UPDATE wallet SET balance = balance + ? WHERE user_id = ?', [topUp, userId]);
-    } else {
-      await conn.query('INSERT INTO wallet (user_id, balance) VALUES (?, ?)', [userId, topUp]);
-    }
+    await conn.query(
+      'INSERT INTO wallet (user_id, balance) VALUES (?, ?) ON DUPLICATE KEY UPDATE balance = balance + VALUES(balance)',
+      [userId, topUp]
+    );
     console.log(`  + wallet topped up by ${inr(topUp)} (now ~${inr(balance + topUp)}) to cover monthly payroll of ${inr(needed)}`);
   } else {
     console.log(`  = wallet balance ${inr(balance)} already covers monthly payroll of ${inr(needed)}`);
@@ -207,7 +210,7 @@ try {
 
   console.log(`\nDone. Added ${emp} employee(s) and ${prod} product(s).`);
   console.log(`Active team size: ${tm.c}. Total products: ${pc.c}.`);
-  console.log(`Automatic payroll will process pay period ${currentPeriod} (${workingDays} working days) on the next scheduler tick.`);
+  console.log(`Automatic payroll will process pay period ${currentPeriod} (${workingDays} working days) on the next scheduler tick (month-end payroll).`);
 } catch (err) {
   console.error('Seed failed:', err.message);
   process.exitCode = 1;

@@ -54,9 +54,7 @@ function checkTeamAuthentication() {
 // Get authentication headers
 function getAuthHeaders() {
     return {
-        'Content-Type': 'application/json',
-        'Authorization': JSON.stringify(teamCurrentUser),
-        'x-session-data': JSON.stringify(teamCurrentUser)
+        'Content-Type': 'application/json'
     };
 }
 
@@ -421,7 +419,7 @@ async function paySalary(memberId) {
         
         // Update wallet balance from response
         if (data.new_wallet_balance !== undefined) {
-            localStorage.setItem(`wallet_balance_${teamCurrentUser.id}`, data.new_wallet_balance.toFixed(2));
+            localStorage.setItem(`wallet_balance_${teamCurrentUser.id}`, Number(data.new_wallet_balance).toFixed(2));
             displayTeamWalletBalance();
         } else {
             // Refresh wallet balance

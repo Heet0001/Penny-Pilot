@@ -1,597 +1,329 @@
-// HR & Payroll routes
-// Mounted at /api/hr in server.js
-
+// HR & Payroll routes, mounted at /api/hr.
 import express from 'express';
+import { withTransaction } from '../lib/db.js';
+import {
+  asyncHandler, HttpError, parseId, parseDate, optionalDate, oneOf, optionalText, requireText, todayLocal, round2,
+} from '../lib/http.js';
+import { computePayslip, payEmployee, salaryBreakdown } from '../lib/payroll.js';
 
-// Simple Indian-style tax slabs for new regime (FY 2024-25 simplified).
-// Used only for monthly proration; users can override via tax_regime field.
-export function computeMonthlyTax(grossMonthly, regime = 'new') {
-  // Cheap approximation - the user can refine later. We treat the gross as a yearly portion and prorate.
-  const annualGross = grossMonthly * 12;
-  let annualTax = 0;
-  if (regime === 'old') {
-    if (annualGross <= 250000) annualTax = 0;
-    else if (annualGross <= 500000) annualTax = (annualGross - 250000) * 0.05;
-    else if (annualGross <= 1000000) annualTax = 12500 + (annualGross - 500000) * 0.20;
-    else annualTax = 112500 + (annualGross - 1000000) * 0.30;
-  } else {
-    if (annualGross <= 300000) annualTax = 0;
-    else if (annualGross <= 600000) annualTax = (annualGross - 300000) * 0.05;
-    else if (annualGross <= 900000) annualTax = 15000 + (annualGross - 600000) * 0.10;
-    else if (annualGross <= 1200000) annualTax = 45000 + (annualGross - 900000) * 0.15;
-    else if (annualGross <= 1500000) annualTax = 90000 + (annualGross - 1200000) * 0.20;
-    else annualTax = 150000 + (annualGross - 1500000) * 0.30;
-  }
-  return Math.max(0, annualTax / 12);
+// Kept for older imports (scripts/seed_demo_data.js).
+export { computePayslip, computeMonthlyTax } from '../lib/payroll.js';
+
+const ATTENDANCE = ['present', 'absent', 'leave', 'remote', 'holiday'];
+const LEAVE_TYPES = ['casual', 'sick', 'earned', 'unpaid', 'maternity', 'paternity'];
+const LEAVE_STATUSES = ['pending', 'approved', 'rejected'];
+const STAGES = ['applied', 'shortlisted', 'interview', 'offer', 'hired', 'rejected'];
+
+function money(v) {
+  const n = Number(v || 0);
+  if (!Number.isFinite(n) || n < 0) throw new HttpError(400, 'Salary amounts must be zero or positive numbers');
+  return round2(n);
 }
 
-export function computePayslip(member, daysPresent, workingDays, overtime = 0, bonus = 0) {
-  const ratio = workingDays > 0 ? Math.min(1, daysPresent / workingDays) : 1;
-
-  // Legacy members (created via the old Team page) only have monthly_payroll set,
-  // with no basic/hra/allowances breakdown. Derive a standard 60/24/16 split so
-  // payroll still works for them instead of computing a zero salary.
-  let baseBasic = Number(member.basic_salary || 0);
-  let baseHra = Number(member.hra || 0);
-  let baseAllow = Number(member.allowances || 0);
-  if (baseBasic + baseHra + baseAllow === 0 && Number(member.monthly_payroll || 0) > 0) {
-    const mp = Number(member.monthly_payroll);
-    baseBasic = mp * 0.60;
-    baseHra = mp * 0.24;
-    baseAllow = mp * 0.16;
-  }
-
-  const basic = baseBasic * ratio;
-  const hra = baseHra * ratio;
-  const allowances = baseAllow * ratio;
-  const ot = Number(overtime) || 0;
-  const bn = Number(bonus) || 0;
-  const gross = basic + hra + allowances + ot + bn;
-
-  const pf = basic * (Number(member.pf_percent || 12) / 100);
-  const tax = computeMonthlyTax(gross, member.tax_regime || 'new');
-  const otherDeductions = 0;
-  const net = Math.max(0, gross - pf - tax - otherDeductions);
-
-  const round = (n) => Math.round(n * 100) / 100;
+function readEmployee(e) {
+  const basic = money(e.basic_salary);
+  const hra = money(e.hra);
+  const allowances = money(e.allowances);
+  const breakdownTotal = round2(basic + hra + allowances);
+  const monthly = breakdownTotal > 0 ? breakdownTotal : money(e.monthly_payroll);
+  if (monthly <= 0) throw new HttpError(400, 'Enter a monthly salary (or basic / HRA / allowances)');
+  const pf = e.pf_percent === undefined || e.pf_percent === '' ? 12 : Number(e.pf_percent);
+  if (!Number.isFinite(pf) || pf < 0 || pf > 100) throw new HttpError(400, 'PF % must be between 0 and 100');
   return {
-    basic: round(basic),
-    hra: round(hra),
-    allowances: round(allowances),
-    overtime: round(ot),
-    bonus: round(bn),
-    gross_salary: round(gross),
-    pf_deduction: round(pf),
-    tax_deduction: round(tax),
-    other_deductions: round(otherDeductions),
-    net_salary: round(net),
+    name: requireText(e.name, 'Name', 100),
+    role: requireText(e.role, 'Role', 100),
+    monthly_payroll: monthly,
+    department: optionalText(e.department, 100),
+    notes: optionalText(e.notes),
+    employee_code: optionalText(e.employee_code, 20),
+    email: optionalText(e.email, 160),
+    phone: optionalText(e.phone, 40),
+    joining_date: optionalDate(e.joining_date, 'joining_date'),
+    bank_account: optionalText(e.bank_account, 40),
+    ifsc: optionalText(e.ifsc, 20),
+    pan: optionalText(e.pan, 20),
+    tax_regime: e.tax_regime ? oneOf(e.tax_regime, ['old', 'new'], 'tax_regime') : 'new',
+    basic_salary: basic,
+    hra,
+    allowances,
+    pf_percent: pf,
+    work_mode: e.work_mode ? oneOf(e.work_mode, ['onsite', 'remote', 'hybrid'], 'work_mode') : 'onsite',
   };
 }
 
-export function createHRRouter({ db, checkAuth }) {
+const EMPLOYEE_COLUMNS = ['name', 'role', 'monthly_payroll', 'department', 'notes', 'employee_code', 'email', 'phone',
+  'joining_date', 'bank_account', 'ifsc', 'pan', 'tax_regime', 'basic_salary', 'hra', 'allowances', 'pf_percent', 'work_mode'];
+
+export function createHRRouter({ pool, requireAuth }) {
   const router = express.Router();
-  router.use(checkAuth);
+  router.use(requireAuth);
 
-  // ---------------- Employees (extended team_members) ----------------
+  async function ownMember(userId, memberId, conn = pool) {
+    const [rows] = await conn.query('SELECT * FROM team_members WHERE id = ? AND user_id = ?', [memberId, userId]);
+    if (!rows.length) throw new HttpError(404, 'Employee not found');
+    return rows[0];
+  }
 
-  router.get('/employees', (req, res) => {
-    const userId = req.user.id;
-    db.query(
-      `SELECT * FROM team_members WHERE user_id = ? AND status = 'active' ORDER BY created_at DESC`,
-      [userId],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, employees: rows });
-      }
-    );
-  });
+  // ---------------- Employees ----------------
 
-  router.post('/employees', (req, res) => {
-    const userId = req.user.id;
-    const e = req.body || {};
-    if (!e.name || !e.role) {
-      return res.status(400).json({ error: 'Name and role are required' });
-    }
-    const sql = `
-      INSERT INTO team_members
-        (user_id, name, role, monthly_payroll, department, notes,
-         employee_code, email, phone, joining_date, bank_account, ifsc, pan,
-         tax_regime, basic_salary, hra, allowances, pf_percent, work_mode)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
-    const monthlyPayroll = Number(e.monthly_payroll
-      || (Number(e.basic_salary || 0) + Number(e.hra || 0) + Number(e.allowances || 0)));
-    const params = [
-      userId, e.name, e.role, monthlyPayroll, e.department || null, e.notes || null,
-      e.employee_code || null, e.email || null, e.phone || null, e.joining_date || null,
-      e.bank_account || null, e.ifsc || null, e.pan || null,
-      e.tax_regime || 'new',
-      Number(e.basic_salary || 0), Number(e.hra || 0), Number(e.allowances || 0),
-      Number(e.pf_percent || 12), e.work_mode || 'onsite',
-    ];
-    db.query(sql, params, (err, result) => {
-      if (err) {
-        console.error('[HR] employee insert error:', err);
-        return res.status(500).json({ error: 'Database error' });
-      }
-      res.status(201).json({ success: true, employee_id: result.insertId });
-    });
-  });
+  router.get('/employees', asyncHandler(async (req, res) => {
+    const [rows] = await pool.query(
+      `SELECT * FROM team_members WHERE user_id = ? AND status = 'active' ORDER BY created_at DESC, id DESC`, [req.user.id]);
+    res.json({ success: true, employees: rows });
+  }));
 
-  router.put('/employees/:id', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    const e = req.body || {};
-    const monthlyPayroll = Number(e.monthly_payroll
-      || (Number(e.basic_salary || 0) + Number(e.hra || 0) + Number(e.allowances || 0)));
+  router.post('/employees', asyncHandler(async (req, res) => {
+    const e = readEmployee(req.body || {});
+    if (!e.joining_date) e.joining_date = todayLocal();
+    const [r] = await pool.query(
+      `INSERT INTO team_members (user_id, ${EMPLOYEE_COLUMNS.join(', ')}) VALUES (?, ${EMPLOYEE_COLUMNS.map(() => '?').join(', ')})`,
+      [req.user.id, ...EMPLOYEE_COLUMNS.map((c) => e[c])]);
+    res.status(201).json({ success: true, employee_id: r.insertId });
+  }));
 
-    const sql = `
-      UPDATE team_members SET
-        name = ?, role = ?, monthly_payroll = ?, department = ?, notes = ?,
-        employee_code = ?, email = ?, phone = ?, joining_date = ?,
-        bank_account = ?, ifsc = ?, pan = ?,
-        tax_regime = ?, basic_salary = ?, hra = ?, allowances = ?, pf_percent = ?, work_mode = ?
-      WHERE id = ? AND user_id = ?
-    `;
-    const params = [
-      e.name, e.role, monthlyPayroll, e.department || null, e.notes || null,
-      e.employee_code || null, e.email || null, e.phone || null, e.joining_date || null,
-      e.bank_account || null, e.ifsc || null, e.pan || null,
-      e.tax_regime || 'new',
-      Number(e.basic_salary || 0), Number(e.hra || 0), Number(e.allowances || 0),
-      Number(e.pf_percent || 12), e.work_mode || 'onsite',
-      id, userId,
-    ];
-    db.query(sql, params, (err, result) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      if (result.affectedRows === 0) return res.status(404).json({ error: 'Employee not found' });
-      res.json({ success: true });
-    });
-  });
+  router.put('/employees/:id', asyncHandler(async (req, res) => {
+    const e = readEmployee(req.body || {});
+    const id = parseId(req.params.id);
+    const existing = await ownMember(req.user.id, id);
+    if (!e.joining_date) e.joining_date = existing.joining_date;
+    await pool.query(
+      `UPDATE team_members SET ${EMPLOYEE_COLUMNS.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND user_id = ?`,
+      [...EMPLOYEE_COLUMNS.map((c) => e[c]), id, req.user.id]);
+    res.json({ success: true });
+  }));
 
-  router.delete('/employees/:id', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    db.query(
-      `UPDATE team_members SET status = 'inactive' WHERE id = ? AND user_id = ?`,
-      [id, userId],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        if (result.affectedRows === 0) return res.status(404).json({ error: 'Employee not found' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.delete('/employees/:id', asyncHandler(async (req, res) => {
+    const [r] = await pool.query(`UPDATE team_members SET status = 'inactive' WHERE id = ? AND user_id = ?`,
+      [parseId(req.params.id), req.user.id]);
+    if (!r.affectedRows) throw new HttpError(404, 'Employee not found');
+    res.json({ success: true });
+  }));
 
   // ---------------- Attendance ----------------
 
-  router.get('/attendance', (req, res) => {
-    const userId = req.user.id;
-    const { from, to, team_member_id } = req.query;
+  router.get('/attendance', asyncHandler(async (req, res) => {
     const where = ['a.user_id = ?'];
-    const params = [userId];
-    if (from) { where.push('a.attendance_date >= ?'); params.push(from); }
-    if (to)   { where.push('a.attendance_date <= ?'); params.push(to); }
-    if (team_member_id) { where.push('a.team_member_id = ?'); params.push(team_member_id); }
-    const sql = `
-      SELECT a.*, tm.name AS member_name, tm.role AS member_role
-      FROM attendance a
-      JOIN team_members tm ON a.team_member_id = tm.id
-      WHERE ${where.join(' AND ')}
-      ORDER BY a.attendance_date DESC, tm.name ASC
-    `;
-    db.query(sql, params, (err, rows) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      res.json({ success: true, attendance: rows });
-    });
-  });
+    const params = [req.user.id];
+    if (req.query.from) { where.push('a.attendance_date >= ?'); params.push(parseDate(req.query.from, 'from')); }
+    if (req.query.to) { where.push('a.attendance_date <= ?'); params.push(parseDate(req.query.to, 'to')); }
+    if (req.query.team_member_id) { where.push('a.team_member_id = ?'); params.push(parseId(req.query.team_member_id, 'team_member_id')); }
+    const [rows] = await pool.query(
+      `SELECT a.*, tm.name AS member_name, tm.role AS member_role
+       FROM attendance a JOIN team_members tm ON a.team_member_id = tm.id
+       WHERE ${where.join(' AND ')}
+       ORDER BY a.attendance_date DESC, tm.name ASC`, params);
+    res.json({ success: true, attendance: rows });
+  }));
 
-  // Upsert a single day's attendance for a member
-  router.post('/attendance', (req, res) => {
-    const userId = req.user.id;
-    const { team_member_id, attendance_date, status, hours_worked, notes } = req.body;
-    if (!team_member_id || !attendance_date || !status) {
-      return res.status(400).json({ error: 'team_member_id, attendance_date, status are required' });
-    }
-    const sql = `
-      INSERT INTO attendance (team_member_id, user_id, attendance_date, status, hours_worked, notes)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE
-        status = VALUES(status), hours_worked = VALUES(hours_worked), notes = VALUES(notes)
-    `;
-    db.query(sql, [team_member_id, userId, attendance_date, status, Number(hours_worked) || 0, notes || null], (err) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      res.json({ success: true });
-    });
-  });
+  router.post('/attendance', asyncHandler(async (req, res) => {
+    const memberId = parseId(req.body.team_member_id, 'team_member_id');
+    const date = parseDate(req.body.attendance_date, 'attendance_date');
+    const status = oneOf(req.body.status, ATTENDANCE, 'status');
+    const hours = Number(req.body.hours_worked) || 0;
+    if (hours < 0 || hours > 24) throw new HttpError(400, 'hours_worked must be between 0 and 24');
+    await ownMember(req.user.id, memberId);
+    await pool.query(
+      `INSERT INTO attendance (team_member_id, user_id, attendance_date, status, hours_worked, notes)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status = VALUES(status), hours_worked = VALUES(hours_worked), notes = VALUES(notes)`,
+      [memberId, req.user.id, date, status, hours, optionalText(req.body.notes)]);
+    res.json({ success: true });
+  }));
 
   // ---------------- Leaves ----------------
 
-  router.get('/leaves', (req, res) => {
-    const userId = req.user.id;
-    db.query(
+  router.get('/leaves', asyncHandler(async (req, res) => {
+    const [rows] = await pool.query(
       `SELECT l.*, tm.name AS member_name, tm.role AS member_role
        FROM leaves l JOIN team_members tm ON l.team_member_id = tm.id
-       WHERE l.user_id = ?
-       ORDER BY l.created_at DESC`,
-      [userId],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, leaves: rows });
-      }
-    );
-  });
+       WHERE l.user_id = ? ORDER BY l.created_at DESC, l.id DESC`, [req.user.id]);
+    res.json({ success: true, leaves: rows });
+  }));
 
-  router.post('/leaves', (req, res) => {
-    const userId = req.user.id;
-    const { team_member_id, leave_type, start_date, end_date, reason, status } = req.body;
-    if (!team_member_id || !leave_type || !start_date || !end_date) {
-      return res.status(400).json({ error: 'team_member_id, leave_type, start_date and end_date are required' });
-    }
-    db.query(
+  router.post('/leaves', asyncHandler(async (req, res) => {
+    const memberId = parseId(req.body.team_member_id, 'team_member_id');
+    const leaveType = oneOf(req.body.leave_type, LEAVE_TYPES, 'leave_type');
+    const start = parseDate(req.body.start_date, 'start_date');
+    const end = parseDate(req.body.end_date, 'end_date');
+    if (end < start) throw new HttpError(400, 'End date cannot be before the start date');
+    const status = req.body.status ? oneOf(req.body.status, LEAVE_STATUSES, 'status') : 'pending';
+    await ownMember(req.user.id, memberId);
+    const [r] = await pool.query(
       `INSERT INTO leaves (team_member_id, user_id, leave_type, start_date, end_date, reason, status)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [team_member_id, userId, leave_type, start_date, end_date, reason || null, status || 'pending'],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.status(201).json({ success: true, leave_id: result.insertId });
-      }
-    );
-  });
+      [memberId, req.user.id, leaveType, start, end, optionalText(req.body.reason), status]);
+    res.status(201).json({ success: true, leave_id: r.insertId });
+  }));
 
-  router.put('/leaves/:id/status', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    const { status } = req.body;
-    if (!['approved', 'rejected', 'pending'].includes(status)) {
-      return res.status(400).json({ error: 'Invalid status' });
-    }
-    db.query(
-      `UPDATE leaves SET status = ?, approved_by = ? WHERE id = ? AND user_id = ?`,
-      [status, userId, id, userId],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        if (result.affectedRows === 0) return res.status(404).json({ error: 'Leave not found' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.put('/leaves/:id/status', asyncHandler(async (req, res) => {
+    const status = oneOf(req.body.status, LEAVE_STATUSES, 'status');
+    const [r] = await pool.query('UPDATE leaves SET status = ?, approved_by = ? WHERE id = ? AND user_id = ?',
+      [status, req.user.id, parseId(req.params.id), req.user.id]);
+    if (!r.affectedRows) throw new HttpError(404, 'Leave not found');
+    res.json({ success: true });
+  }));
 
   // ---------------- Appraisals ----------------
 
-  router.get('/appraisals', (req, res) => {
-    const userId = req.user.id;
-    db.query(
+  router.get('/appraisals', asyncHandler(async (req, res) => {
+    const [rows] = await pool.query(
       `SELECT a.*, tm.name AS member_name, tm.role AS member_role
        FROM appraisals a JOIN team_members tm ON a.team_member_id = tm.id
-       WHERE a.user_id = ?
-       ORDER BY a.created_at DESC`,
-      [userId],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, appraisals: rows });
-      }
-    );
-  });
+       WHERE a.user_id = ? ORDER BY a.created_at DESC, a.id DESC`, [req.user.id]);
+    res.json({ success: true, appraisals: rows });
+  }));
 
-  router.post('/appraisals', (req, res) => {
+  // A salary increment is added to basic pay. For members that only have a monthly
+  // amount, the 60/24/16 breakdown is written out first so their existing salary is kept.
+  router.post('/appraisals', asyncHandler(async (req, res) => {
     const userId = req.user.id;
-    const { team_member_id, review_period, goals, rating, comments, promotion_to_role, salary_increment } = req.body;
-    if (!team_member_id) return res.status(400).json({ error: 'team_member_id required' });
-    db.query(
-      `INSERT INTO appraisals (team_member_id, user_id, review_period, goals, rating, comments, promotion_to_role, salary_increment)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [team_member_id, userId, review_period || null, goals || null, rating || null, comments || null,
-       promotion_to_role || null, Number(salary_increment) || 0],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        // Optional: apply increment immediately
-        if (Number(salary_increment) > 0) {
-          db.query(
-            'UPDATE team_members SET monthly_payroll = monthly_payroll + ?, basic_salary = basic_salary + ? WHERE id = ? AND user_id = ?',
-            [Number(salary_increment), Number(salary_increment), team_member_id, userId],
-            () => {}
-          );
-        }
-        res.status(201).json({ success: true, appraisal_id: result.insertId });
+    const memberId = parseId(req.body.team_member_id, 'team_member_id');
+    const rating = req.body.rating === undefined || req.body.rating === '' || req.body.rating === null
+      ? null : Number(req.body.rating);
+    if (rating !== null && (!Number.isFinite(rating) || rating < 0 || rating > 5)) {
+      throw new HttpError(400, 'Rating must be between 0 and 5');
+    }
+    const increment = money(req.body.salary_increment);
+    const promotion = optionalText(req.body.promotion_to_role, 120);
+
+    const id = await withTransaction(pool, async (conn) => {
+      const [members] = await conn.query('SELECT * FROM team_members WHERE id = ? AND user_id = ? FOR UPDATE', [memberId, userId]);
+      if (!members.length) throw new HttpError(404, 'Employee not found');
+      const member = members[0];
+      const [r] = await conn.query(
+        `INSERT INTO appraisals (team_member_id, user_id, review_period, goals, rating, comments, promotion_to_role, salary_increment)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [memberId, userId, optionalText(req.body.review_period, 20), optionalText(req.body.goals), rating,
+          optionalText(req.body.comments), promotion, increment]);
+      if (increment > 0) {
+        const b = salaryBreakdown(member);
+        const basic = round2(b.basic + increment);
+        await conn.query(
+          'UPDATE team_members SET basic_salary = ?, hra = ?, allowances = ?, monthly_payroll = ? WHERE id = ?',
+          [basic, b.hra, b.allowances, round2(basic + b.hra + b.allowances), memberId]);
       }
-    );
-  });
+      if (promotion) await conn.query('UPDATE team_members SET role = ? WHERE id = ?', [promotion, memberId]);
+      return r.insertId;
+    });
+    res.status(201).json({ success: true, appraisal_id: id });
+  }));
 
   // ---------------- Recruitment ----------------
 
-  router.get('/job-postings', (req, res) => {
-    const userId = req.user.id;
-    db.query(
-      `SELECT jp.*, COUNT(a.id) AS applicant_count
-       FROM job_postings jp
-       LEFT JOIN applicants a ON a.job_posting_id = jp.id
-       WHERE jp.user_id = ?
-       GROUP BY jp.id
-       ORDER BY jp.created_at DESC`,
-      [userId],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, job_postings: rows });
-      }
-    );
-  });
+  router.get('/job-postings', asyncHandler(async (req, res) => {
+    const [rows] = await pool.query(
+      `SELECT jp.*, (SELECT COUNT(*) FROM applicants a WHERE a.job_posting_id = jp.id) AS applicant_count
+       FROM job_postings jp WHERE jp.user_id = ? ORDER BY jp.created_at DESC, jp.id DESC`, [req.user.id]);
+    res.json({ success: true, job_postings: rows });
+  }));
 
-  router.post('/job-postings', (req, res) => {
-    const userId = req.user.id;
-    const { title, department, description, status } = req.body;
-    if (!title) return res.status(400).json({ error: 'title is required' });
-    db.query(
-      `INSERT INTO job_postings (user_id, title, department, description, status) VALUES (?, ?, ?, ?, ?)`,
-      [userId, title, department || null, description || null, status || 'open'],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.status(201).json({ success: true, job_posting_id: result.insertId });
-      }
-    );
-  });
+  router.post('/job-postings', asyncHandler(async (req, res) => {
+    const [r] = await pool.query(
+      'INSERT INTO job_postings (user_id, title, department, description, status) VALUES (?, ?, ?, ?, ?)',
+      [req.user.id, requireText(req.body.title, 'Title', 160), optionalText(req.body.department, 80),
+        optionalText(req.body.description), req.body.status ? oneOf(req.body.status, ['open', 'closed'], 'status') : 'open']);
+    res.status(201).json({ success: true, job_posting_id: r.insertId });
+  }));
 
-  router.put('/job-postings/:id', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    const { title, department, description, status } = req.body;
-    db.query(
-      `UPDATE job_postings SET title = ?, department = ?, description = ?, status = ?
-       WHERE id = ? AND user_id = ?`,
-      [title, department || null, description || null, status || 'open', id, userId],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        if (result.affectedRows === 0) return res.status(404).json({ error: 'Posting not found' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.put('/job-postings/:id', asyncHandler(async (req, res) => {
+    const [r] = await pool.query(
+      'UPDATE job_postings SET title = ?, department = ?, description = ?, status = ? WHERE id = ? AND user_id = ?',
+      [requireText(req.body.title, 'Title', 160), optionalText(req.body.department, 80), optionalText(req.body.description),
+        req.body.status ? oneOf(req.body.status, ['open', 'closed'], 'status') : 'open', parseId(req.params.id), req.user.id]);
+    if (!r.affectedRows) throw new HttpError(404, 'Posting not found');
+    res.json({ success: true });
+  }));
 
-  router.get('/applicants', (req, res) => {
-    const userId = req.user.id;
-    const { job_posting_id } = req.query;
+  router.get('/applicants', asyncHandler(async (req, res) => {
     const where = ['a.user_id = ?'];
-    const params = [userId];
-    if (job_posting_id) { where.push('a.job_posting_id = ?'); params.push(job_posting_id); }
-    db.query(
-      `SELECT a.*, jp.title AS job_title FROM applicants a
-       JOIN job_postings jp ON a.job_posting_id = jp.id
-       WHERE ${where.join(' AND ')}
-       ORDER BY a.created_at DESC`,
-      params,
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, applicants: rows });
-      }
-    );
-  });
+    const params = [req.user.id];
+    if (req.query.job_posting_id) { where.push('a.job_posting_id = ?'); params.push(parseId(req.query.job_posting_id, 'job_posting_id')); }
+    const [rows] = await pool.query(
+      `SELECT a.*, jp.title AS job_title FROM applicants a JOIN job_postings jp ON a.job_posting_id = jp.id
+       WHERE ${where.join(' AND ')} ORDER BY a.created_at DESC, a.id DESC`, params);
+    res.json({ success: true, applicants: rows });
+  }));
 
-  router.post('/applicants', (req, res) => {
-    const userId = req.user.id;
-    const { job_posting_id, name, email, phone, resume_url, stage, notes } = req.body;
-    if (!job_posting_id || !name) {
-      return res.status(400).json({ error: 'job_posting_id and name are required' });
-    }
-    db.query(
+  router.post('/applicants', asyncHandler(async (req, res) => {
+    const postingId = parseId(req.body.job_posting_id, 'job_posting_id');
+    const [posts] = await pool.query('SELECT id FROM job_postings WHERE id = ? AND user_id = ?', [postingId, req.user.id]);
+    if (!posts.length) throw new HttpError(404, 'Job posting not found');
+    const [r] = await pool.query(
       `INSERT INTO applicants (job_posting_id, user_id, name, email, phone, resume_url, stage, notes)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [job_posting_id, userId, name, email || null, phone || null, resume_url || null, stage || 'applied', notes || null],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.status(201).json({ success: true, applicant_id: result.insertId });
-      }
-    );
-  });
+      [postingId, req.user.id, requireText(req.body.name, 'Name', 160), optionalText(req.body.email, 160),
+        optionalText(req.body.phone, 40), optionalText(req.body.resume_url, 500),
+        req.body.stage ? oneOf(req.body.stage, STAGES, 'stage') : 'applied', optionalText(req.body.notes)]);
+    res.status(201).json({ success: true, applicant_id: r.insertId });
+  }));
 
-  router.put('/applicants/:id/stage', (req, res) => {
-    const userId = req.user.id;
-    const { id } = req.params;
-    const { stage } = req.body;
-    const allowed = ['applied', 'shortlisted', 'interview', 'offer', 'hired', 'rejected'];
-    if (!allowed.includes(stage)) return res.status(400).json({ error: 'Invalid stage' });
-    db.query(
-      `UPDATE applicants SET stage = ? WHERE id = ? AND user_id = ?`,
-      [stage, id, userId],
-      (err, result) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        if (result.affectedRows === 0) return res.status(404).json({ error: 'Applicant not found' });
-        res.json({ success: true });
-      }
-    );
-  });
+  router.put('/applicants/:id/stage', asyncHandler(async (req, res) => {
+    const [r] = await pool.query('UPDATE applicants SET stage = ? WHERE id = ? AND user_id = ?',
+      [oneOf(req.body.stage, STAGES, 'stage'), parseId(req.params.id), req.user.id]);
+    if (!r.affectedRows) throw new HttpError(404, 'Applicant not found');
+    res.json({ success: true });
+  }));
 
-  // ---------------- Payroll - generate payslip preview ----------------
+  // ---------------- Payroll ----------------
 
-  router.post('/payroll/preview', (req, res) => {
-    const userId = req.user.id;
-    const { team_member_id, working_days, days_present, overtime, bonus } = req.body;
-    if (!team_member_id || !working_days) {
-      return res.status(400).json({ error: 'team_member_id and working_days are required' });
-    }
-    db.query(
-      `SELECT * FROM team_members WHERE id = ? AND user_id = ? AND status = 'active'`,
-      [team_member_id, userId],
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        if (rows.length === 0) return res.status(404).json({ error: 'Employee not found' });
-        const slip = computePayslip(rows[0], Number(days_present) || Number(working_days),
-                                    Number(working_days), Number(overtime) || 0, Number(bonus) || 0);
-        res.json({ success: true, member: rows[0], payslip: slip });
-      }
-    );
-  });
+  router.post('/payroll/preview', asyncHandler(async (req, res) => {
+    const memberId = parseId(req.body.team_member_id, 'team_member_id');
+    const wd = Number(req.body.working_days);
+    if (!Number.isFinite(wd) || wd <= 0 || wd > 31) throw new HttpError(400, 'working_days must be between 1 and 31');
+    const dp = req.body.days_present === undefined || req.body.days_present === '' ? wd : Number(req.body.days_present);
+    if (!Number.isFinite(dp) || dp < 0 || dp > wd) throw new HttpError(400, 'days_present must be between 0 and working_days');
+    const member = await ownMember(req.user.id, memberId);
+    if (member.status !== 'active') throw new HttpError(404, 'Employee not found');
+    const payslip = computePayslip(member, dp, wd, Number(req.body.overtime) || 0, Number(req.body.bonus) || 0);
+    res.json({ success: true, member, payslip });
+  }));
 
-  // Run payroll - inserts payslip + debit_entry + decrements wallet ATOMICALLY
-  router.post('/payroll/run', (req, res) => {
-    const userId = req.user.id;
-    const { team_member_id, pay_period, working_days, days_present, overtime, bonus, payment_date, notes } = req.body;
-    if (!team_member_id || !pay_period || !working_days) {
-      return res.status(400).json({ error: 'team_member_id, pay_period, working_days are required' });
-    }
-    const periodRegex = /^\d{4}-\d{2}$/;
-    if (!periodRegex.test(pay_period)) {
-      return res.status(400).json({ error: 'pay_period must be in YYYY-MM format' });
-    }
-
-    db.getConnection((err, conn) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      conn.beginTransaction((txErr) => {
-        if (txErr) {
-          conn.release();
-          return res.status(500).json({ error: 'Could not start transaction' });
-        }
-        conn.query(
-          `SELECT * FROM team_members WHERE id = ? AND user_id = ? AND status = 'active' FOR UPDATE`,
-          [team_member_id, userId],
-          (mErr, mRows) => {
-            if (mErr || mRows.length === 0) {
-              return conn.rollback(() => { conn.release(); res.status(404).json({ error: 'Employee not found' }); });
-            }
-            const member = mRows[0];
-
-            // Block if a payslip for this member+period already exists
-            conn.query(
-              'SELECT id FROM payslips WHERE team_member_id = ? AND pay_period = ?',
-              [team_member_id, pay_period],
-              (dupErr, dupRows) => {
-                if (dupErr) return conn.rollback(() => { conn.release(); res.status(500).json({ error: 'Database error' }); });
-                if (dupRows.length > 0) {
-                  return conn.rollback(() => {
-                    conn.release();
-                    res.status(400).json({ error: `Payslip already exists for ${member.name} for ${pay_period}` });
-                  });
-                }
-
-                const slip = computePayslip(member,
-                  Number(days_present) || Number(working_days),
-                  Number(working_days),
-                  Number(overtime) || 0, Number(bonus) || 0);
-
-                if (slip.net_salary <= 0) {
-                  return conn.rollback(() => {
-                    conn.release();
-                    res.status(400).json({ error: 'Net salary computed as zero - check basic/hra/allowances' });
-                  });
-                }
-
-                // Wallet check
-                conn.query('SELECT balance FROM wallet WHERE user_id = ? FOR UPDATE', [userId], (wErr, wRows) => {
-                  if (wErr) return conn.rollback(() => { conn.release(); res.status(500).json({ error: 'Wallet check failed' }); });
-                  const balance = wRows.length ? Number(wRows[0].balance) : 0;
-                  if (balance < slip.net_salary) {
-                    return conn.rollback(() => {
-                      conn.release();
-                      res.status(400).json({
-                        error: 'Insufficient wallet balance for payroll',
-                        available: balance, required: slip.net_salary,
-                      });
-                    });
-                  }
-
-                  const payDate = payment_date || new Date().toISOString().slice(0, 10);
-                  const debitDescription = `Payroll · ${member.name} (${member.role}) · ${pay_period}`;
-
-                  conn.query(
-                    `INSERT INTO debit_entries (user_id, amount, category, entry_date, description)
-                     VALUES (?, ?, 'Payroll', ?, ?)`,
-                    [userId, slip.net_salary, payDate, debitDescription],
-                    (deErr, deResult) => {
-                      if (deErr) return conn.rollback(() => { conn.release(); res.status(500).json({ error: 'Debit entry failed' }); });
-                      const debitId = deResult.insertId;
-
-                      conn.query(
-                        'UPDATE wallet SET balance = balance - ? WHERE user_id = ?',
-                        [slip.net_salary, userId],
-                        (walErr) => {
-                          if (walErr) return conn.rollback(() => { conn.release(); res.status(500).json({ error: 'Wallet update failed' }); });
-
-                          conn.query(
-                            `INSERT INTO payslips
-                              (team_member_id, user_id, pay_period, working_days, days_present,
-                               basic, hra, allowances, overtime, bonus, gross_salary,
-                               pf_deduction, tax_deduction, other_deductions, net_salary,
-                               payment_status, payment_date, debit_entry_id, notes)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)`,
-                            [team_member_id, userId, pay_period, Number(working_days), Number(days_present) || Number(working_days),
-                             slip.basic, slip.hra, slip.allowances, slip.overtime, slip.bonus, slip.gross_salary,
-                             slip.pf_deduction, slip.tax_deduction, slip.other_deductions, slip.net_salary,
-                             payDate, debitId, notes || null],
-                            (psErr, psResult) => {
-                              if (psErr) return conn.rollback(() => { conn.release(); res.status(500).json({ error: 'Payslip insert failed' }); });
-                              // Also keep legacy payroll_history table in sync if it exists
-                              conn.query(
-                                `INSERT INTO payroll_history (team_member_id, user_id, amount, payment_date, description, debit_entry_id)
-                                 VALUES (?, ?, ?, ?, ?, ?)`,
-                                [team_member_id, userId, slip.net_salary, payDate, debitDescription, debitId],
-                                () => {
-                                  // ignore errors here - this table is legacy
-                                  conn.commit((cErr) => {
-                                    conn.release();
-                                    if (cErr) return res.status(500).json({ error: 'Commit failed' });
-                                    res.status(201).json({
-                                      success: true,
-                                      payslip_id: psResult.insertId,
-                                      debit_entry_id: debitId,
-                                      payslip: slip,
-                                      member_name: member.name,
-                                    });
-                                  });
-                                }
-                              );
-                            }
-                          );
-                        }
-                      );
-                    }
-                  );
-                });
-              }
-            );
-          }
-        );
-      });
+  router.post('/payroll/run', asyncHandler(async (req, res) => {
+    const b = req.body;
+    const memberId = parseId(b.team_member_id, 'team_member_id');
+    const paymentDate = b.payment_date ? parseDate(b.payment_date, 'payment_date') : todayLocal();
+    const r = await withTransaction(pool, (conn) => payEmployee(conn, {
+      userId: req.user.id,
+      memberId,
+      period: String(b.pay_period || ''),
+      workingDays: b.working_days,
+      daysPresent: b.days_present,
+      overtime: Number(b.overtime) || 0,
+      bonus: Number(b.bonus) || 0,
+      paymentDate,
+      notes: optionalText(b.notes),
+    }));
+    res.status(201).json({
+      success: true, payslip_id: r.payslipId, debit_entry_id: r.debitEntryId, payslip: r.slip, member_name: r.member.name,
     });
-  });
+  }));
 
-  router.get('/payslips', (req, res) => {
-    const userId = req.user.id;
-    const { team_member_id, pay_period } = req.query;
+  router.get('/payslips', asyncHandler(async (req, res) => {
     const where = ['p.user_id = ?'];
-    const params = [userId];
-    if (team_member_id) { where.push('p.team_member_id = ?'); params.push(team_member_id); }
-    if (pay_period)     { where.push('p.pay_period = ?');     params.push(pay_period); }
-    db.query(
+    const params = [req.user.id];
+    if (req.query.team_member_id) { where.push('p.team_member_id = ?'); params.push(parseId(req.query.team_member_id, 'team_member_id')); }
+    if (req.query.pay_period) { where.push('p.pay_period = ?'); params.push(String(req.query.pay_period)); }
+    const [rows] = await pool.query(
       `SELECT p.*, tm.name AS member_name, tm.role AS member_role
        FROM payslips p JOIN team_members tm ON p.team_member_id = tm.id
        WHERE ${where.join(' AND ')}
-       ORDER BY p.payment_date DESC, p.created_at DESC`,
-      params,
-      (err, rows) => {
-        if (err) return res.status(500).json({ error: 'Database error' });
-        res.json({ success: true, payslips: rows });
-      }
-    );
-  });
+       ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC`, params);
+    res.json({ success: true, payslips: rows });
+  }));
 
-  // HR Dashboard stats
-  router.get('/stats', (req, res) => {
-    const userId = req.user.id;
-    const sql = `
-      SELECT
-        (SELECT COUNT(*) FROM team_members WHERE user_id = ? AND status='active') AS active_employees,
-        (SELECT COALESCE(SUM(monthly_payroll),0) FROM team_members WHERE user_id = ? AND status='active') AS monthly_outflow,
-        (SELECT COUNT(*) FROM leaves WHERE user_id = ? AND status='pending') AS pending_leaves,
-        (SELECT COUNT(*) FROM job_postings WHERE user_id = ? AND status='open') AS open_postings,
-        (SELECT COUNT(*) FROM payslips WHERE user_id = ?
-           AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS payslips_this_month,
-        (SELECT COALESCE(SUM(net_salary),0) FROM payslips WHERE user_id = ?
-           AND payment_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)) AS paid_30d
-    `;
-    db.query(sql, [userId, userId, userId, userId, userId, userId], (err, rows) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      res.json({ success: true, stats: rows[0] || {} });
-    });
-  });
+  router.get('/stats', asyncHandler(async (req, res) => {
+    const u = req.user.id;
+    const [[stats]] = await pool.query(
+      `SELECT
+         (SELECT COUNT(*) FROM team_members WHERE user_id = ? AND status = 'active') AS active_employees,
+         (SELECT COALESCE(SUM(monthly_payroll), 0) FROM team_members WHERE user_id = ? AND status = 'active') AS monthly_outflow,
+         (SELECT COUNT(*) FROM leaves WHERE user_id = ? AND status = 'pending') AS pending_leaves,
+         (SELECT COUNT(*) FROM job_postings WHERE user_id = ? AND status = 'open') AS open_postings,
+         (SELECT COUNT(*) FROM payslips WHERE user_id = ? AND payment_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS payslips_this_month,
+         (SELECT COALESCE(SUM(net_salary), 0) FROM payslips WHERE user_id = ? AND payment_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)) AS paid_30d`,
+      [u, u, u, u, u, u]);
+    res.json({ success: true, stats });
+  }));
 
   return router;
 }

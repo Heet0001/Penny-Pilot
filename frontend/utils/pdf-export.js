@@ -753,7 +753,7 @@ const PdfExport = {
     }
 
     // Fetch investments
-    fetch(`${BASE_URL}/get-investments/${currentUser.id}`)
+    fetch(`${BASE_URL}/api/get-investments/${currentUser.id}`)
       .then((response) => response.json())
       .then((data) => {
         let investments = data.investments
