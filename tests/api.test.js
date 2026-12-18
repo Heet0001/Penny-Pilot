@@ -339,3 +339,23 @@ test('pages are served, including the old capitalised login URL', opts, async ()
   const res = await fetch(`${base}/Loginpage/Index.html`, { redirect: 'manual' });
   assert.equal(res.status, 302);
 });
+
+test('startup: database setup is repeatable and the stored login secret survives restarts', opts, async () => {
+  const { setupDatabase } = await import('../lib/schema.js');
+  const { initAuth, initAuthWithDatabase, signToken, verifyToken } = await import('../lib/auth.js');
+  const again = await setupDatabase(process.env, { log: () => {} });
+  assert.deepEqual(again.warnings, []);
+
+  const noSecret = { ...process.env, AUTH_SECRET: '' };
+  try {
+    assert.equal(await initAuthWithDatabase(pool, noSecret), 'database');
+    const token = signToken({ id: users.a.id, name: 'A', email: 'a@example.test' });
+    // A "restart": the secret is loaded again from the database and old tokens still work.
+    initAuth({ AUTH_SECRET: 'some-other-secret-'.padEnd(40, 'y') });
+    assert.equal(verifyToken(token), null);
+    assert.equal(await initAuthWithDatabase(pool, noSecret), 'database');
+    assert.equal(verifyToken(token)?.id, users.a.id);
+  } finally {
+    initAuth(process.env);
+  }
+});

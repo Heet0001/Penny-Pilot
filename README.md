@@ -16,25 +16,28 @@ You need Node.js 18.17 or newer and MySQL 8.
 
 ```bash
 npm install
-cp .env.example .env          # then fill in the MySQL settings and AUTH_SECRET
-npm run db:setup -- --demo    # creates/updates the database; --demo adds two demo logins
+cp .env.example .env          # then fill in the MySQL settings
 npm start                     # http://localhost:3000
 ```
+
+`npm start` creates and upgrades the database tables by itself before the server starts.
+To add two demo logins, run `npm run db:setup -- --demo` once.
 
 The demo logins are `demo@pennypilot.local` and `demo2@pennypilot.local`. Both use the password `Demo@1234`.
 `npm run db:seed` fills the demo account with sample data.
 
-`npm run db:setup` is safe to run more than once. It creates missing tables and updates old ones to the current schema. It also hashes any plain-text passwords and gives every user a wallet. Run it after pulling a new version.
+The setup is safe to repeat. It creates missing tables, upgrades old ones, hashes any plain-text passwords and gives every user a wallet. If one upgrade step fails, the error is logged and the remaining steps still run.
 
 ### Environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `MYSQLHOST`, `MYSQLPORT`, `MYSQLUSER`, `MYSQLPASSWORD`, `MYSQLDATABASE`, `MYSQLSSL` | Database connection |
-| `AUTH_SECRET` | Signs login tokens. Use 32 or more random characters. If it is missing in development, a random secret is used and every restart logs users out. The server refuses to start in production without it. |
+| `AUTH_SECRET` | Optional. Signs login tokens (32+ random characters). If it is not set, the server creates a secret once and keeps it in the `app_settings` table, so logins survive restarts. |
 | `ALPHA_VANTAGE_API_KEY` | Live stock prices. Without it, prices are simulated. |
 | `PORT` | Defaults to 3000 |
 | `DISABLE_SCHEDULERS` | `true` turns off the hourly reminder job and the month-end payroll job |
+| `AUTO_DB_SETUP` | `false` skips the automatic database setup at startup |
 
 ## How the money works
 
@@ -83,4 +86,4 @@ The API tests delete and recreate the database named in `TEST_MYSQLDATABASE`. Th
 
 ## Deployment
 
-The backend is a normal Node server: run `npm start` and set the environment variables. `vercel.json` only serves the static `frontend/` folder and does not run the API. Use a Node host (Render, Railway and similar) for the full app.
+The backend is a normal Node server. On Render, use build command `npm install` and start command `npm start`, and set the `MYSQL...` variables. Each deploy upgrades the database by itself, and the server retries the database connection for about 30 seconds while a sleeping managed database wakes up. `vercel.json` only serves the static `frontend/` folder and does not run the API. Use a Node host (Render, Railway and similar) for the full app.

@@ -5,6 +5,14 @@
 -- database in .env and also upgrades databases created by older versions.
 -- =============================================================================
 
+-- ---------------------------------------------------------------- app settings
+-- Server-side settings, e.g. the login-token secret when AUTH_SECRET is not set.
+CREATE TABLE IF NOT EXISTS app_settings (
+    name VARCHAR(64) PRIMARY KEY,
+    value TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- ---------------------------------------------------------------- users
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,

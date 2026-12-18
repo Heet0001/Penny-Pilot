@@ -4,7 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { createPool } from './lib/db.js';
-import { initAuth, requireAuth } from './lib/auth.js';
+import { initAuthWithDatabase, requireAuth } from './lib/auth.js';
+import { setupDatabase } from './lib/schema.js';
 import { errorMiddleware } from './lib/http.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createFinanceRouter } from './routes/finance.js';
@@ -84,15 +85,42 @@ export function createApp(pool) {
   return app;
 }
 
+// Managed databases (TiDB Serverless, Aiven, ...) can take a while to wake up.
+async function withRetries(label, work, attempts = 6) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await work();
+    } catch (err) {
+      if (attempt >= attempts) throw err;
+      const wait = Math.min(2000 * attempt, 10000);
+      console.warn(`${label} failed (${err.message}). Retrying in ${wait / 1000}s (${attempt}/${attempts - 1})...`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 async function main() {
-  initAuth();
+  // 1. Create / upgrade the tables, so every deploy brings the database up to date.
+  if (process.env.AUTO_DB_SETUP !== 'false') {
+    try {
+      await withRetries('Database setup', () => setupDatabase(process.env));
+    } catch (err) {
+      console.error('Database setup failed:', err.message);
+      console.error('Check MYSQLHOST / MYSQLPORT / MYSQLUSER / MYSQLPASSWORD / MYSQLDATABASE / MYSQLSSL.');
+      process.exit(1);
+    }
+  }
+
+  // 2. Connect and load the login-token secret.
   const pool = createPool();
   try {
-    await pool.query('SELECT 1');
+    await withRetries('MySQL connection', () => pool.query('SELECT 1'));
     console.log('MySQL connected successfully');
+    const source = await initAuthWithDatabase(pool);
+    if (source === 'database') console.log('Login secret loaded from the database (AUTH_SECRET is not set).');
   } catch (err) {
-    console.error('Could not connect to MySQL:', err.message);
-    console.error('Check MYSQLHOST / MYSQLUSER / MYSQLPASSWORD / MYSQLDATABASE in .env, then run: npm run db:setup');
+    console.error('Could not start:', err.message);
+    console.error('Check MYSQLHOST / MYSQLPORT / MYSQLUSER / MYSQLPASSWORD / MYSQLDATABASE / MYSQLSSL.');
     process.exit(1);
   }
 
