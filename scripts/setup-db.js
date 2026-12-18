@@ -89,6 +89,11 @@ async function main() {
         (SELECT MAX(t.transaction_date) FROM debt_transactions t WHERE t.debt_id = d.id), d.start_date)
      WHERE d.interest_accrued_until IS NULL`);
   await conn.query('UPDATE debts SET remaining_amount = amount WHERE remaining_amount IS NULL');
+  // Old rows with nothing left to pay but still open (the old app kept them open for interest).
+  const [settled] = await conn.query(
+    "UPDATE debts SET status = 'fully_paid' WHERE remaining_amount <= 0 AND accrued_interest <= 0 AND status <> 'fully_paid'"
+  );
+  if (settled.affectedRows) step(`closed ${settled.affectedRows} debt(s) with nothing left to pay`);
 
   // One wallet / emergency fund row per user.
   for (const [table, index] of [['wallet', 'uniq_wallet_user'], ['emergency_fund', 'uniq_emergency_user']]) {
@@ -139,6 +144,21 @@ async function main() {
   // Every user gets a wallet and emergency fund row.
   await conn.query('INSERT IGNORE INTO wallet (user_id, balance) SELECT id, 0 FROM users');
   await conn.query('INSERT IGNORE INTO emergency_fund (user_id, balance) SELECT id, 0 FROM users');
+
+  // The old Clients page moved business money to the wallet as an 'Other' credit
+  // ("Business Money Relieved - ...") and remembered it only in the browser. Record
+  // those as business transfers so the same revenue cannot be transferred again.
+  const LEGACY = "c.category = 'Other' AND c.description LIKE 'Business Money Relieved%'";
+  const [imported] = await conn.query(
+    `INSERT INTO business_transfers (user_id, amount, transfer_date, credit_entry_id)
+     SELECT c.user_id, c.amount, c.entry_date, c.id FROM credit_entries c
+      WHERE ${LEGACY} AND NOT EXISTS (SELECT 1 FROM business_transfers b WHERE b.credit_entry_id = c.id)`
+  );
+  await conn.query(
+    `UPDATE credit_entries c SET c.category = 'Business Transfer'
+      WHERE ${LEGACY} AND EXISTS (SELECT 1 FROM business_transfers b WHERE b.credit_entry_id = c.id)`
+  );
+  if (imported.affectedRows) step(`imported ${imported.affectedRows} old business-to-wallet transfer(s)`);
 
   if (process.argv.includes('--demo')) {
     const demo = [
