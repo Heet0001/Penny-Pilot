@@ -359,3 +359,77 @@ test('startup: database setup is repeatable and the stored login secret survives
     initAuth(process.env);
   }
 });
+
+test('loans sent as transfers: linked debts, borrower repays, lender is credited', opts, async () => {
+  const { a, b } = users;
+  await call('POST', '/add-credit', { token: a.token, body: { amount: 1000, category: 'Salary', entry_date: TODAY } });
+  const a0 = await wallet(a);
+  const b0 = await wallet(b);
+  let r = await call('POST', '/create-money-transfer', {
+    token: a.token,
+    body: { recipient_email: "b@example.test", amount: 300, transfer_type: "debt", description: "Rent help", debt_details: { due_date: daysAhead(30), interest_rate: 0, interest_type: "compound" } },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  r = await call('POST', '/respond-to-transfer', { token: b.token, body: { transfer_id: r.data.transfer_id, response: 'accepted' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(await wallet(a), a0 - 300);
+  assert.equal(await wallet(b), b0 + 300);
+
+  const lender = (await call('GET', '/get-debts', { token: a.token })).data.debts.find((d) => d.id === r.data.lender_debt_id);
+  const borrower = (await call('GET', '/get-debts', { token: b.token })).data.debts.find((d) => d.id === r.data.borrower_debt_id);
+  assert.equal(lender.debt_type, 'given');
+  assert.equal(borrower.debt_type, 'received');
+  assert.equal(lender.linked_debt_id, borrower.id);
+  assert.equal(borrower.interest_type, "compound");
+
+  // The lender cannot record a collection; the borrower repays.
+  assert.equal((await call('POST', '/collect-debt', { token: a.token, body: { debt_id: lender.id, amount: 100, transaction_date: TODAY } })).status, 400);
+  r = await call('POST', '/collect-debt', { token: b.token, body: { debt_id: borrower.id, amount: 100, transaction_date: TODAY } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(await wallet(b), b0 + 200);
+  assert.equal(await wallet(a), a0 - 200);
+  r = await call('POST', '/collect-debt', { token: b.token, body: { debt_id: borrower.id, amount: 200, transaction_date: TODAY } });
+  assert.equal(r.data.new_status, 'fully_paid');
+  const lenderAfter = (await call('GET', '/get-debts', { token: a.token })).data.debts.find((d) => d.id === lender.id);
+  assert.equal(lenderAfter.status, 'fully_paid');
+  assert.equal(await wallet(a), a0);
+  const notes = (await call('GET', '/api/notifications', { token: a.token })).data.notifications;
+  assert.ok(notes.some((n) => /repaid/.test(n.title)));
+});
+
+test('invoices: numbered, paid records income, unpaid removes it, overdue is automatic', opts, async () => {
+  const { a } = users;
+  let r = await call('POST', '/api/clients', {
+    token: a.token,
+    body: { customer_type: 'individual', first_name: 'Inv', last_name: 'Client', email: 'inv@example.test', phone: '9000000000' },
+  });
+  const clientId = r.data.client_id;
+  const avail = async () => (await call('GET', '/api/business/summary', { token: a.token })).data.business.available;
+
+  r = await call('POST', '/api/invoices', { token: a.token, body: { client_id: clientId, amount: 500, description: 'Design', due_date: daysAhead(10) } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.match(r.data.invoice_number, /^INV-\d{4}-\d{4}$/);
+  const inv = r.data.invoice_id;
+  const second = await call('POST', '/api/invoices', { token: a.token, body: { client_id: clientId, amount: 50, description: 'Extra', due_date: daysAhead(10) } });
+  assert.notEqual(second.data.invoice_number, r.data.invoice_number);
+
+  const before = await avail();
+  r = await call('PUT', `/api/invoices/${inv}/status`, { token: a.token, body: { status: 'paid' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(await avail(), before + 500);
+  const tx = (await call('GET', `/api/client-transactions/${clientId}`, { token: a.token })).data.transactions;
+  assert.ok(tx.some((t) => t.transaction_type === 'income' && Number(t.amount) === 500 && /invoice/i.test(t.description)));
+
+  r = await call('PUT', `/api/invoices/${inv}/status`, { token: a.token, body: { status: 'sent' } });
+  assert.equal(await avail(), before);
+
+  // Once the payment has been moved to the wallet, it cannot be "unpaid" again.
+  await call('PUT', `/api/invoices/${inv}/status`, { token: a.token, body: { status: 'paid' } });
+  await call('POST', '/api/business/transfer-to-wallet', { token: a.token, body: { amount: await avail() } });
+  r = await call('PUT', `/api/invoices/${inv}/status`, { token: a.token, body: { status: 'draft' } });
+  assert.equal(r.status, 400);
+
+  r = await call('POST', '/api/invoices', { token: a.token, body: { client_id: clientId, amount: 70, description: 'Late', due_date: daysAgo(2), status: 'sent' } });
+  const list = (await call('GET', `/api/invoices/${clientId}`, { token: a.token })).data.invoices;
+  assert.equal(list.find((i) => i.id === r.data.invoice_id).status, 'overdue');
+});

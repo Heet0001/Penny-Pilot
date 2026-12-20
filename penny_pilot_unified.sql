@@ -92,6 +92,10 @@ CREATE TABLE IF NOT EXISTS debts (
     remaining_amount DECIMAL(10, 2),
     accrued_interest DECIMAL(12, 2) NOT NULL DEFAULT 0,
     interest_accrued_until DATE NULL,
+    -- Loans sent through a money transfer exist twice (lender's 'given' row and
+    -- borrower's 'received' row); the two rows point at each other.
+    money_transfer_id INT NULL,
+    linked_debt_id INT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_debts_user_status (user_id, status),
@@ -141,6 +145,7 @@ CREATE TABLE IF NOT EXISTS money_transfers (
     status ENUM('pending', 'accepted', 'rejected') NOT NULL DEFAULT 'pending',
     due_date DATE,
     interest_rate DECIMAL(5, 2),
+    interest_type ENUM('simple', 'compound') NOT NULL DEFAULT 'simple',
     repayment_terms TEXT,
     is_recurring BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -196,14 +201,19 @@ CREATE TABLE IF NOT EXISTS client_transactions (
 
 CREATE TABLE IF NOT EXISTS invoices (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    invoice_number VARCHAR(32) NULL,
     client_id INT NOT NULL,
     amount DECIMAL(12, 2) NOT NULL,
     description TEXT,
     due_date DATE NOT NULL,
     status ENUM('draft', 'sent', 'paid', 'overdue') DEFAULT 'draft',
+    -- When paid: the client income transaction that recorded the payment.
+    paid_transaction_id INT NULL,
+    paid_at DATE NULL,
     created_by INT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_invoice_number (created_by, invoice_number),
     INDEX idx_invoices_client (client_id),
     INDEX idx_invoices_owner (created_by),
     FOREIGN KEY (client_id) REFERENCES customers(id) ON DELETE CASCADE,

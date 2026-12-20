@@ -4,12 +4,18 @@
 //   received: borrowing adds money to the wallet (income 'Debt Taken'),
 //             repaying takes it out (expense 'Debt Repaid').
 // Interest math lives in lib/debts.js.
+//
+// Loans sent through Money Transfer are linked: the lender's 'given' row and the
+// borrower's 'received' row point at each other. Only the borrower records payments;
+// each payment moves money from the borrower's wallet to the lender's and updates
+// both rows in one transaction.
 import express from 'express';
 import { withTransaction } from '../lib/db.js';
 import {
   asyncHandler, HttpError, parseAmount, parseDate, parseId, oneOf, optionalText, todayLocal, round2,
 } from '../lib/http.js';
-import { creditWallet, debitWallet } from '../lib/ledger.js';
+import { creditWallet, debitWallet, lockWallets } from '../lib/ledger.js';
+import { notify } from '../lib/notify.js';
 import { debtPosition, applyPayment, daysBetween } from '../lib/debts.js';
 
 function decorate(debt, today) {
@@ -103,26 +109,53 @@ export function createDebtsRouter({ pool, requireAuth }) {
 
     const result = await withTransaction(pool, async (conn) => {
       const debt = await loadDebt(userId, debtId, conn, true);
+      if (debt.linked_debt_id && debt.debt_type === 'given') {
+        throw new HttpError(400,
+          `This loan was sent through Money Transfer, so ${debt.counterparty || 'the borrower'} repays it from their own account. You will be credited automatically.`);
+      }
+      let linked = null;
+      if (debt.linked_debt_id) {
+        const [rows] = await conn.query('SELECT * FROM debts WHERE id = ? FOR UPDATE', [debt.linked_debt_id]);
+        linked = rows[0] || null;
+        if (linked) await lockWallets(conn, [userId, linked.user_id]);
+      }
+
       const p = applyPayment(debt, amount, date);
       if (p.error) throw new HttpError(400, p.error, p.total_due !== undefined ? { total_due: p.total_due } : {});
 
-      await conn.query(
-        `UPDATE debts SET remaining_amount = ?, accrued_interest = ?, interest_accrued_until = ?, status = ?
-         WHERE id = ?`,
-        [p.remainingPrincipal, p.remainingInterest, p.accruedUntil, p.status, debtId],
-      );
-      const transactionType = debt.debt_type === 'given' ? 'collection' : 'payment';
-      await conn.query(
-        `INSERT INTO debt_transactions
-           (debt_id, amount, principal_payment, interest_payment, transaction_date, transaction_type, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [debtId, amount, p.principalPaid, p.interestPaid, date, transactionType, description],
-      );
+      const saveDebt = async (id, type) => {
+        await conn.query(
+          `UPDATE debts SET remaining_amount = ?, accrued_interest = ?, interest_accrued_until = ?, status = ?
+           WHERE id = ?`,
+          [p.remainingPrincipal, p.remainingInterest, p.accruedUntil, p.status, id],
+        );
+        await conn.query(
+          `INSERT INTO debt_transactions
+             (debt_id, amount, principal_payment, interest_payment, transaction_date, transaction_type, description)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [id, amount, p.principalPaid, p.interestPaid, date, type === 'given' ? 'collection' : 'payment', description],
+        );
+      };
+      await saveDebt(debtId, debt.debt_type);
+
       const who = debt.counterparty || 'someone';
       if (debt.debt_type === 'given') {
         await creditWallet(conn, { userId, amount, category: 'Debt Collected', date, description: `Collected from ${who}` });
       } else {
         await debitWallet(conn, { userId, amount, category: 'Debt Repaid', date, description: `Repaid to ${who}` });
+      }
+
+      if (linked) {
+        await saveDebt(linked.id, linked.debt_type);
+        await creditWallet(conn, {
+          userId: linked.user_id, amount, category: 'Debt Collected', date,
+          description: `Repaid by ${linked.counterparty || 'borrower'}`,
+        });
+        await notify(conn, {
+          userId: linked.user_id, refType: 'debt', refId: linked.id, severity: 'success',
+          title: `${linked.counterparty || 'A borrower'} repaid ₹${amount.toFixed(2)}`,
+          body: p.status === 'fully_paid' ? 'The loan is now fully paid.' : `₹${p.remainingTotal.toFixed(2)} is still outstanding.`,
+        });
       }
       return p;
     });

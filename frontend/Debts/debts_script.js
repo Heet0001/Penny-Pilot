@@ -694,7 +694,7 @@ function displayCombinedDebtList(debts, transactions) {
             icon = isGivenDebt ? "fa-hand-holding-usd" : "fa-money-bill-wave";
             amountClass = isGivenDebt ? "debt-in" : "debt-out";
             amountSign = isGivenDebt ? "+" : "-";
-            title = `${isGivenDebt ? "To collect from" : "To pay to"}: ${debt.counterparty || "Unknown"}`;
+            title = `${isGivenDebt ? "To collect from" : "To pay to"}: ${window.escapeHtml(debt.counterparty || "Unknown")}${debt.linked_debt_id ? ' <span class="linked-loan-badge" title="Sent through Money Transfer">via Money Transfer</span>' : ""}`;
             subtitle = `Due: ${new Date(debt.due_date).toLocaleDateString()}`;
             
             // Status indicators
@@ -801,11 +801,11 @@ function showDebtDetails(debt) {
         <div class="debt-details-grid">
             <div class="detail-item">
                 <span class="detail-label">Type:</span>
-                <span class="detail-value">${debt.debt_type === "given" ? "Given (You owe)" : "Received (Owes you)"}</span>
+                <span class="detail-value">${debt.debt_type === "given" ? "Lent (they owe you)" : "Borrowed (you owe them)"}${debt.linked_debt_id ? " · via Money Transfer" : ""}</span>
             </div>
             <div class="detail-item">
                 <span class="detail-label">Counterparty:</span>
-                <span class="detail-value">${debt.counterparty || "Not specified"}</span>
+                <span class="detail-value">${window.escapeHtml(debt.counterparty || "Not specified")}</span>
             </div>
             <div class="detail-item">
                 <span class="detail-label">Original Amount:</span>
@@ -845,7 +845,7 @@ function showDebtDetails(debt) {
             </div>
             <div class="detail-item full-width">
                 <span class="detail-label">Description:</span>
-                <span class="detail-value">${debt.description || "No description provided"}</span>
+                <span class="detail-value">${window.escapeHtml(debt.description || "No description provided")}</span>
             </div>
         </div>
         
@@ -1064,7 +1064,7 @@ function checkOverdueDebts(debts) {
                 debt.debt_type === "given"
                     ? "You need to collect from"
                     : "You need to pay"
-            } ${debt.counterparty || "Unknown"} (${daysOverdue} days overdue)`,
+            } ${window.escapeHtml(debt.counterparty || "Unknown")} (${daysOverdue} days overdue)`,
             amount: parseFloat(debt.remaining_amount).toFixed(2),
             accentColor:
                 debt.debt_type === "given" ? "var(--success)" : "var(--danger)",
@@ -1088,7 +1088,7 @@ function checkOverdueDebts(debts) {
                 debt.debt_type === "given"
                     ? "You need to collect from"
                     : "You need to pay"
-            } ${debt.counterparty || "Unknown"} (in ${daysRemaining} days)`,
+            } ${window.escapeHtml(debt.counterparty || "Unknown")} (in ${daysRemaining} days)`,
             amount: parseFloat(debt.remaining_amount).toFixed(2),
             accentColor:
                 debt.debt_type === "given" ? "var(--success)" : "var(--danger)",
@@ -1649,6 +1649,11 @@ function populateDebtSelect() {
         const option = document.createElement("option");
         option.value = debt.id;
         option.textContent = `${debt.debt_type === "given" ? "You → " : "← "}${debt.counterparty || "Unknown"} (₹${totalRemaining.toFixed(2)} remaining)`;
+        if (debt.linked_debt_id && debt.debt_type === "given") {
+            // Loans sent through Money Transfer are repaid by the borrower from their account.
+            option.disabled = true;
+            option.textContent += " · they repay it in Penny Pilot";
+        }
         debtSelect.appendChild(option);
     });
 

@@ -197,3 +197,15 @@
 }
 
 .option-debt i { background: var(--black); }
+
+.loan-hint {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.loan-hint i { margin-right: 6px; }

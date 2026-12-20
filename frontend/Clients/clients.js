@@ -487,7 +487,7 @@ function openInvoiceModal(clientId) {
         <div id="action-choice-modal" class="modal" style="display: block;">
             <div class="modal-content" style="max-width: 500px;">
                 <div class="modal-header">
-                    <h2>Select Action for ${clientName}</h2>
+                    <h2>Select Action for ${window.escapeHtml(clientName)}</h2>
                     <span class="close" onclick="document.getElementById('action-choice-modal').remove()">&times;</span>
                 </div>
                 <div class="modal-body" style="padding: 2rem;">
@@ -495,6 +495,9 @@ function openInvoiceModal(clientId) {
                     <div style="display: flex; gap: 1rem; flex-direction: column;">
                         <button class="btn btn-primary" onclick="createNewInvoice(); document.getElementById('action-choice-modal').remove();" style="padding: 1rem; justify-content: center;">
                             <i class="fas fa-file-invoice"></i> Create New Invoice
+                        </button>
+                        <button class="btn btn-secondary" onclick="document.getElementById('action-choice-modal').remove(); openInvoicesListModal(${clientId});" style="padding: 1rem; justify-content: center;">
+                            <i class="fas fa-list"></i> Manage Invoices (status, payments, PDF)
                         </button>
                         <button class="btn btn-secondary" onclick="generateClientHistoryReport(allClients.find(c => c.id === ${clientId})); document.getElementById('action-choice-modal').remove();" style="padding: 1rem; justify-content: center;">
                             <i class="fas fa-chart-line"></i> Generate Client History Report
@@ -515,6 +518,89 @@ function createNewInvoice() {
     dueDate.setDate(dueDate.getDate() + 30);
     document.getElementById('invoice-due-date').value = dueDate.toISOString().split('T')[0];
     document.getElementById('invoiceModal').style.display = 'block';
+}
+
+// ---- Invoice list: change status (marking "paid" records the client income) ----
+const INVOICE_STATUS_LABELS = { draft: 'Draft', sent: 'Sent', paid: 'Paid', overdue: 'Overdue' };
+
+async function openInvoicesListModal(clientId) {
+    const client = allClients.find(c => c.id === clientId);
+    if (!client) return showToastError('Client not found');
+    document.getElementById('invoices-list-modal')?.remove();
+    const clientName = client.customer_type === 'business' ? client.company_name : `${client.first_name} ${client.last_name}`;
+    document.body.insertAdjacentHTML('beforeend', `
+        <div id="invoices-list-modal" class="modal" style="display: block;">
+            <div class="modal-content" style="max-width: 760px;">
+                <div class="modal-header">
+                    <h2>Invoices · ${window.escapeHtml(clientName)}</h2>
+                    <span class="close" onclick="document.getElementById('invoices-list-modal').remove()">&times;</span>
+                </div>
+                <div class="modal-body" style="padding: 1.5rem;">
+                    <p class="invoice-list-hint">Marking an invoice <strong>Paid</strong> records the payment as client income in your business balance.</p>
+                    <div id="invoices-list-body">Loading…</div>
+                </div>
+            </div>
+        </div>`);
+    await renderInvoicesList(client);
+}
+
+async function renderInvoicesList(client) {
+    const body = document.getElementById('invoices-list-body');
+    if (!body) return;
+    try {
+        const { invoices } = await apiRequest('GET', `/api/invoices/${client.id}`);
+        if (!invoices.length) {
+            body.innerHTML = '<p class="text-center">No invoices yet. Use "Create New Invoice" to add one.</p>';
+            return;
+        }
+        const esc = window.escapeHtml;
+        body.innerHTML = `
+            <table class="clients-table invoice-list-table">
+                <thead><tr><th>Invoice</th><th>Description</th><th>Due</th><th>Amount</th><th>Status</th><th></th></tr></thead>
+                <tbody>${invoices.map(inv => `
+                    <tr>
+                        <td>${esc(inv.invoice_number || '#' + inv.id)}</td>
+                        <td>${esc(inv.description || '')}</td>
+                        <td>${new Date(inv.due_date).toLocaleDateString('en-IN')}</td>
+                        <td>${inr(inv.amount)}</td>
+                        <td>
+                            <select class="invoice-status-select status-${inv.status}" data-invoice-id="${inv.id}" aria-label="Status of ${esc(inv.invoice_number || '')}">
+                                ${Object.entries(INVOICE_STATUS_LABELS).map(([v, l]) => `<option value="${v}" ${v === inv.status ? 'selected' : ''}>${l}</option>`).join('')}
+                            </select>
+                            ${inv.status === 'paid' && inv.paid_at ? `<small class="invoice-paid-on">on ${new Date(inv.paid_at).toLocaleDateString('en-IN')}</small>` : ''}
+                        </td>
+                        <td><button class="btn btn-secondary btn-sm" data-invoice-pdf="${inv.id}" title="Download PDF"><i class="fas fa-file-pdf"></i></button></td>
+                    </tr>`).join('')}
+                </tbody>
+            </table>`;
+        body.querySelectorAll('.invoice-status-select').forEach(select => {
+            select.addEventListener('change', () => changeInvoiceStatus(client, Number(select.dataset.invoiceId), select.value, invoices));
+        });
+        body.querySelectorAll('[data-invoice-pdf]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const inv = invoices.find(i => i.id === Number(btn.dataset.invoicePdf));
+                generateInvoicePDF(client, { ...inv, amount: Number(inv.amount) }, inv.invoice_number || inv.id);
+            });
+        });
+    } catch (err) {
+        body.innerHTML = '';
+        showToastError(`Could not load invoices: ${err.message}`);
+    }
+}
+
+async function changeInvoiceStatus(client, invoiceId, status, invoices) {
+    const inv = invoices.find(i => i.id === invoiceId);
+    try {
+        const result = await apiRequest('PUT', `/api/invoices/${invoiceId}/status`, { status });
+        if (result.business) businessSummary = result.business;
+        if (status === 'paid') showToastSuccess(`${inv.invoice_number || 'Invoice'} marked paid. ${inr(inv.amount)} added to business income.`);
+        else if (inv.status === 'paid') showToastSuccess(`${inv.invoice_number || 'Invoice'} is no longer paid. Its income was removed.`);
+        else showToastSuccess('Invoice status updated.');
+        await loadClients();
+    } catch (err) {
+        showToastError(err.message);
+    }
+    await renderInvoicesList(client);
 }
 
 function closeInvoiceModal() {
@@ -680,7 +766,7 @@ async function handleInvoiceSubmit(event) {
     try {
         const result = await apiRequest('POST', '/api/invoices', invoiceData);
         const client = allClients.find(c => c.id === currentClientId);
-        if (client) await generateInvoicePDF(client, invoiceData, result.invoice_id);
+        if (client) await generateInvoicePDF(client, invoiceData, result.invoice_number || result.invoice_id);
         showToastSuccess('Invoice created and PDF generated successfully!');
         closeInvoiceModal();
         loadClients();
@@ -1027,7 +1113,7 @@ async function generateInvoicePDF(client, invoiceData, invoiceId) {
             client.company_name : 
             `${client.first_name} ${client.last_name}`;
         
-        const invoiceNumber = `INV-${invoiceId.toString().slice(-6)}`;
+        const invoiceNumber = typeof invoiceId === 'string' ? invoiceId : `INV-${String(invoiceId).padStart(4, '0')}`;
         const issueDate = new Date().toLocaleDateString('en-IN');
         const dueDate = new Date(invoiceData.due_date).toLocaleDateString('en-IN');
         
@@ -1430,12 +1516,12 @@ async function generateClientHistoryReport(client) {
             yPosition += 25;
         } else {
             const invoiceTableData = actualInvoices.map((inv, index) => [
-                `INV-${String(inv.id).padStart(3, '0')}`,
+                inv.invoice_number || `INV-${String(inv.id).padStart(4, '0')}`,
                 new Date(inv.created_at).toLocaleDateString(),
                 new Date(inv.due_date).toLocaleDateString(),
                 `₹${parseFloat(inv.amount).toLocaleString('en-IN')}`,
                 inv.status.toUpperCase(),
-                inv.status === 'paid' ? new Date(inv.updated_at).toLocaleDateString() : 'Pending'
+                inv.status === 'paid' ? new Date(inv.paid_at || inv.updated_at).toLocaleDateString() : 'Pending'
             ]);
         
             doc.autoTable({
@@ -1846,6 +1932,7 @@ window.closeTransactionModal = closeTransactionModal;
 window.openInvoiceModal = openInvoiceModal;
 window.closeInvoiceModal = closeInvoiceModal;
 window.createNewInvoice = createNewInvoice;
+window.openInvoicesListModal = openInvoicesListModal;
 window.setViewMode = setViewMode;
 window.filterClients = filterClients;
 window.searchClients = searchClients;

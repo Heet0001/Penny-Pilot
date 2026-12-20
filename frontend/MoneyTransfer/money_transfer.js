@@ -57,7 +57,6 @@ function showModal(title, type) {
         document.getElementById("debt-interest-rate").value = "0"
         document.getElementById("debt-interest-type").value = "simple"
         document.getElementById("debt-due-date").value = ""
-        document.getElementById("debt-start-date").value = new Date().toISOString().split('T')[0]
       }
     }
     
@@ -303,14 +302,14 @@ async function sendMoneyTransfer() {
 
     // Add debt-specific data if this is a debt transfer
     if (transferType === "debt") {
-      const startDate = document.getElementById("debt-start-date").value
+      const startDate = new Date().toISOString().split('T')[0]
       const dueDate = document.getElementById("debt-due-date").value
       const interestRate = document.getElementById("debt-interest-rate").value || 0
       const interestType = document.getElementById("debt-interest-type").value
 
       // Validate debt dates
       if (!startDate || !dueDate) {
-        showToastWarning("📅 Please enter both start and due dates for debt transfers")
+        showToastWarning("📅 Please enter a due date for the loan")
         if (submitButton) {
           submitButton.disabled = false
           submitButton.textContent = "Send Money"
@@ -319,7 +318,7 @@ async function sendMoneyTransfer() {
       }
 
       if (new Date(dueDate) <= new Date(startDate)) {
-        showToastError("📅 Due date must be after start date")
+        showToastError("📅 Due date must be in the future")
         if (submitButton) {
           submitButton.disabled = false
           submitButton.textContent = "Send Money"

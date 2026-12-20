@@ -4,6 +4,7 @@
 //  2. Turn every reminder whose time has come into an in-app notification — unless the
 //     item has been settled in the meantime, in which case the reminder is dismissed.
 import { toSqlDateTime } from '../lib/http.js';
+import { markOverdueInvoices } from '../routes/clients.js';
 
 const OFFSETS_DAYS = [7, 3, 1, 0];
 
@@ -100,6 +101,7 @@ async function dispatch(pool) {
 
 export async function runReminderTick(pool) {
   try {
+    await markOverdueInvoices(pool);
     await seedAll(pool);
     await dispatch(pool);
   } catch (err) {

@@ -4,6 +4,11 @@
 // the personal wallet. "Transfer to wallet" moves money from the business balance into
 // the wallet and is stored in business_transfers, so the same revenue can never be
 // transferred twice (on any device).
+//
+// Invoices are numbered per user and year (INV-2026-0001). Marking one paid records
+// the payment as client income; moving it back out of 'paid' removes that income
+// again (refused if the money was already moved to the wallet). 'sent' invoices past
+// their due date become 'overdue' automatically.
 import express from 'express';
 import { withTransaction } from '../lib/db.js';
 import {
@@ -34,6 +39,55 @@ export async function businessSummary(db, userId) {
     transferred_to_wallet: transferred,
     available: round2(Math.max(0, net - transferred)),
   };
+}
+
+// 'sent' invoices whose due date has passed become 'overdue'.
+export async function markOverdueInvoices(db, userId = null, today = todayLocal()) {
+  const [r] = await db.query(
+    `UPDATE invoices SET status = 'overdue'
+      WHERE status = 'sent' AND due_date < ?${userId ? ' AND created_by = ?' : ''}`,
+    userId ? [today, userId] : [today]);
+  return r.affectedRows;
+}
+
+async function nextInvoiceNumber(conn, userId, year) {
+  const prefix = `INV-${year}-`;
+  const [[last]] = await conn.query(
+    `SELECT MAX(CAST(SUBSTRING(invoice_number, ?) AS UNSIGNED)) AS n FROM invoices
+      WHERE created_by = ? AND invoice_number LIKE ?`, [prefix.length + 1, userId, `${prefix}%`]);
+  return `${prefix}${String((Number(last.n) || 0) + 1).padStart(4, '0')}`;
+}
+
+// Changes an invoice's status inside a transaction, keeping the business income in step.
+async function setInvoiceStatus(conn, userId, invoiceId, status, paidDate) {
+  // The wallet lock serialises this with "transfer to wallet" (see below).
+  await getWalletForUpdate(conn, userId);
+  const [rows] = await conn.query('SELECT * FROM invoices WHERE id = ? AND created_by = ? FOR UPDATE', [invoiceId, userId]);
+  const inv = rows[0];
+  if (!inv) throw new HttpError(404, 'Invoice not found');
+  if (inv.status === status) return { status, business: await businessSummary(conn, userId) };
+
+  if (status === 'paid') {
+    const [t] = await conn.query(
+      `INSERT INTO client_transactions (client_id, transaction_type, amount, description, transaction_date, created_by)
+       VALUES (?, 'income', ?, ?, ?, ?)`,
+      [inv.client_id, inv.amount, `Payment for invoice ${inv.invoice_number || '#' + inv.id}`, paidDate, userId]);
+    await conn.query('UPDATE invoices SET status = ?, paid_transaction_id = ?, paid_at = ? WHERE id = ?',
+      [status, t.insertId, paidDate, invoiceId]);
+  } else {
+    if (inv.status === 'paid' && inv.paid_transaction_id) {
+      const before = await businessSummary(conn, userId);
+      if (Number(inv.amount) > before.available + 0.005) {
+        throw new HttpError(400,
+          'This payment has already been moved to your wallet, so the invoice cannot be marked unpaid.',
+          { available: before.available });
+      }
+      await conn.query('DELETE FROM client_transactions WHERE id = ? AND created_by = ?', [inv.paid_transaction_id, userId]);
+    }
+    await conn.query('UPDATE invoices SET status = ?, paid_transaction_id = NULL, paid_at = NULL WHERE id = ?',
+      [status, invoiceId]);
+  }
+  return { status, business: await businessSummary(conn, userId) };
 }
 
 function readClient(body) {
@@ -174,24 +228,36 @@ export function createClientsRouter({ pool, requireAuth }) {
     const dueDate = parseDate(req.body.due_date, 'due_date');
     const status = req.body.status ? oneOf(req.body.status, INVOICE_STATUSES, 'status') : 'draft';
     await ownClient(userId, clientId);
-    const [r] = await pool.query(
-      'INSERT INTO invoices (client_id, amount, description, due_date, status, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-      [clientId, amount, description, dueDate, status, userId]);
-    res.status(201).json({ success: true, message: 'Invoice created successfully', invoice_id: r.insertId });
+    const today = todayLocal();
+    const created = await withTransaction(pool, async (conn) => {
+      // Locking the user row serialises invoice numbering for this user.
+      await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+      const invoiceNumber = await nextInvoiceNumber(conn, userId, today.slice(0, 4));
+      const [r] = await conn.query(
+        `INSERT INTO invoices (invoice_number, client_id, amount, description, due_date, status, created_by)
+         VALUES (?, ?, ?, ?, ?, 'draft', ?)`,
+        [invoiceNumber, clientId, amount, description, dueDate, userId]);
+      if (status !== 'draft') await setInvoiceStatus(conn, userId, r.insertId, status, today);
+      return { invoice_id: r.insertId, invoice_number: invoiceNumber };
+    });
+    res.status(201).json({ success: true, message: 'Invoice created successfully', ...created });
   }));
 
   router.get('/api/invoices/:clientId', asyncHandler(async (req, res) => {
     const client = await ownClient(req.user.id, parseId(req.params.clientId, 'clientId'));
+    await markOverdueInvoices(pool, req.user.id);
     const [rows] = await pool.query('SELECT * FROM invoices WHERE client_id = ? ORDER BY created_at DESC, id DESC', [client.id]);
     res.json({ success: true, invoices: rows });
   }));
 
   router.put('/api/invoices/:id/status', asyncHandler(async (req, res) => {
+    const userId = req.user.id;
     const status = oneOf(req.body.status, INVOICE_STATUSES, 'status');
-    const [r] = await pool.query('UPDATE invoices SET status = ? WHERE id = ? AND created_by = ?',
-      [status, parseId(req.params.id), req.user.id]);
-    if (!r.affectedRows) throw new HttpError(404, 'Invoice not found');
-    res.json({ success: true, message: 'Invoice status updated successfully' });
+    const invoiceId = parseId(req.params.id);
+    const paidDate = req.body.paid_date ? parseDate(req.body.paid_date, 'paid_date') : todayLocal();
+    if (paidDate > todayLocal()) throw new HttpError(400, 'Payment date cannot be in the future');
+    const result = await withTransaction(pool, (conn) => setInvoiceStatus(conn, userId, invoiceId, status, paidDate));
+    res.json({ success: true, message: 'Invoice status updated successfully', ...result });
   }));
 
   router.get('/api/client-analytics', asyncHandler(async (req, res) => {
@@ -202,6 +268,7 @@ export function createClientsRouter({ pool, requireAuth }) {
          COALESCE(SUM(customer_status = 'inactive'), 0) AS inactive_clients,
          COALESCE(SUM(customer_status = 'prospect'), 0) AS prospect_clients
        FROM customers WHERE created_by = ?`, [userId]);
+    await markOverdueInvoices(pool, userId);
     const [[inv]] = await pool.query(
       `SELECT COUNT(*) AS pending_invoices FROM invoices WHERE created_by = ? AND status IN ('draft','sent','overdue')`, [userId]);
     const business = await businessSummary(pool, userId);

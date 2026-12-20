@@ -788,14 +788,14 @@ function setupStockNameInput() {
               : '';
             showToastSuccess(`Live price for ${stockName}${resolved}: ₹${price.toFixed(2)}${cachedTag}`);
           } else if (data.source === 'mock') {
-            const reasonMap = {
-              rate_limited: 'Alpha Vantage rate limit reached (free tier = 25/day). Showing mock price - try again later.',
-              no_key: 'Alpha Vantage API key not configured on the server.',
-              invalid_symbol: `"${stockName}" was not recognised by Alpha Vantage. Check the symbol or enter price manually.`,
-              fetch_error: 'Could not reach Alpha Vantage. Showing mock price.',
-              empty_response: 'Alpha Vantage returned no data for this symbol. Showing mock price.',
-            };
-            const msg = reasonMap[data.reason] || `Showing mock price ₹${price.toFixed(2)} for ${stockName}.`;
+            const why = {
+              rate_limited: 'the live-price limit (25 a day) was reached',
+              no_key: 'live prices are not set up on the server',
+              invalid_symbol: `"${stockName}" was not found`,
+              fetch_error: 'the live-price service could not be reached',
+              empty_response: 'no live data came back for this symbol',
+            }[data.reason] || 'no live price is available';
+            const msg = `Simulated price ₹${price.toFixed(2)} for ${stockName} (${why}). It stays the same all day; you can type your real trade price instead.`;
             showToastInfo(msg);
           }
         } else {

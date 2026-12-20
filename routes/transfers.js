@@ -1,12 +1,16 @@
 // Money transfers between users. The sender creates a pending request; money only
 // moves when the recipient accepts it, in one transaction that debits the sender,
 // credits the recipient and records both entries — or does nothing at all.
+// A 'debt' transfer is a loan: accepting it also creates two linked debt records
+// (lender 'given', borrower 'received'). The borrower repays from the Debts page and
+// the lender is paid in the same transaction (see routes/debts.js).
 import express from 'express';
 import { withTransaction } from '../lib/db.js';
 import {
   asyncHandler, HttpError, parseAmount, parseId, oneOf, optionalText, optionalDate, todayLocal, round2,
 } from '../lib/http.js';
 import { lockWallets, changeWallet, addCreditEntry, addDebitEntry } from '../lib/ledger.js';
+import { notify } from '../lib/notify.js';
 
 export function createTransfersRouter({ pool, requireAuth }) {
   const router = express.Router();
@@ -28,18 +32,22 @@ export function createTransfersRouter({ pool, requireAuth }) {
 
     let dueDate = null;
     let interestRate = null;
+    let interestType = 'simple';
     let repaymentTerms = '';
     let isRecurring = false;
     if (transferType === 'debt') {
-      dueDate = optionalDate(req.body.due_date, 'due_date');
+      // The page sends loan fields inside debt_details; plain top-level fields work too.
+      const loan = req.body.debt_details && typeof req.body.debt_details === 'object' ? req.body.debt_details : req.body;
+      dueDate = optionalDate(loan.due_date, 'due_date');
       if (!dueDate) throw new HttpError(400, 'Due date is required for debt transfers');
       if (dueDate <= todayLocal()) throw new HttpError(400, 'Due date must be in the future');
-      interestRate = Number(req.body.interest_rate || 0);
+      interestRate = Number(loan.interest_rate || 0);
       if (!Number.isFinite(interestRate) || interestRate < 0 || interestRate > 100) {
         throw new HttpError(400, 'Interest rate must be between 0 and 100');
       }
-      repaymentTerms = optionalText(req.body.repayment_terms, 1000) || '';
-      isRecurring = !!req.body.is_recurring;
+      interestType = oneOf(loan.interest_type || 'simple', ['simple', 'compound'], 'interest_type');
+      repaymentTerms = optionalText(loan.repayment_terms ?? req.body.repayment_terms, 1000) || '';
+      isRecurring = !!(loan.is_recurring ?? req.body.is_recurring);
     }
 
     const [recipients] = await pool.query('SELECT id, name FROM users WHERE email = ?', [recipientEmail]);
@@ -64,10 +72,16 @@ export function createTransfersRouter({ pool, requireAuth }) {
 
     const [r] = await pool.query(
       `INSERT INTO money_transfers
-         (sender_id, recipient_id, amount, description, transfer_type, due_date, interest_rate, repayment_terms, is_recurring, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-      [senderId, recipientId, amount, description, transferType, dueDate, interestRate, repaymentTerms, isRecurring],
+         (sender_id, recipient_id, amount, description, transfer_type, due_date, interest_rate, interest_type,
+          repayment_terms, is_recurring, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      [senderId, recipientId, amount, description, transferType, dueDate, interestRate, interestType, repaymentTerms, isRecurring],
     );
+    await notify(pool, {
+      userId: recipientId, refType: 'transfer', refId: r.insertId, severity: 'info',
+      title: `${req.user.name} sent you ${transferType === 'debt' ? 'a loan' : 'money'}: ₹${amount.toFixed(2)}`,
+      body: 'Open Money Transfer to accept or decline it.',
+    });
     res.status(201).json({
       success: true, message: 'Transfer created successfully', transfer_id: r.insertId, sender_name: req.user.name,
     });
@@ -94,17 +108,52 @@ export function createTransfersRouter({ pool, requireAuth }) {
         const nameOf = Object.fromEntries(users.map((u) => [u.id, u.name]));
         const note = (t.description && String(t.description).trim()) || 'No description';
         const date = todayLocal();
+        const isLoan = t.transfer_type === 'debt';
+        const senderName = nameOf[t.sender_id] || 'user';
+        const recipientName = nameOf[t.recipient_id] || 'user';
         await changeWallet(conn, t.sender_id, -amount);
         await changeWallet(conn, t.recipient_id, amount);
         await addDebitEntry(conn, {
-          userId: t.sender_id, amount, category: 'Money Transfer', date,
-          description: `Transfer to ${nameOf[t.recipient_id] || 'user'}: ${note}`,
+          userId: t.sender_id, amount, category: isLoan ? 'Debt Given' : 'Money Transfer', date,
+          description: `${isLoan ? 'Loan' : 'Transfer'} to ${recipientName}: ${note}`,
         });
         await addCreditEntry(conn, {
-          userId: t.recipient_id, amount, category: 'Money Transfer', date,
-          description: `Received from ${nameOf[t.sender_id] || 'user'}: ${note}`,
+          userId: t.recipient_id, amount, category: isLoan ? 'Debt Taken' : 'Money Transfer', date,
+          description: `${isLoan ? 'Loan' : 'Received'} from ${senderName}: ${note}`,
         });
+
+        let debtIds = null;
+        if (isLoan) {
+          const dueDate = t.due_date && String(t.due_date) > date ? String(t.due_date) : null;
+          const due = dueDate || date;
+          const insertDebt = async (userId, type, counterparty) => {
+            const [r] = await conn.query(
+              `INSERT INTO debts
+                 (user_id, amount, interest_rate, interest_type, start_date, due_date, description, counterparty,
+                  debt_type, remaining_amount, accrued_interest, interest_accrued_until, money_transfer_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+              [userId, amount, Number(t.interest_rate) || 0, t.interest_type || 'simple', date, due, note, counterparty, type, amount, date, t.id]);
+            return r.insertId;
+          };
+          const lenderDebt = await insertDebt(t.sender_id, 'given', recipientName);
+          const borrowerDebt = await insertDebt(t.recipient_id, 'received', senderName);
+          await conn.query('UPDATE debts SET linked_debt_id = ? WHERE id = ?', [borrowerDebt, lenderDebt]);
+          await conn.query('UPDATE debts SET linked_debt_id = ? WHERE id = ?', [lenderDebt, borrowerDebt]);
+          debtIds = { lender_debt_id: lenderDebt, borrower_debt_id: borrowerDebt };
+        }
+        await notify(conn, {
+          userId: t.sender_id, refType: 'transfer', refId: t.id, severity: 'success',
+          title: `${recipientName} accepted your ${isLoan ? 'loan' : 'transfer'} of ₹${amount.toFixed(2)}`,
+          body: isLoan ? 'It is now tracked on your Debts page.' : null,
+        });
+        await conn.query('UPDATE money_transfers SET status = ? WHERE id = ?', [response, transferId]);
+        return { transfer_id: transferId, ...(debtIds || {}) };
       }
+      const [[recipient]] = await conn.query('SELECT name FROM users WHERE id = ?', [t.recipient_id]);
+      await notify(conn, {
+        userId: t.sender_id, refType: 'transfer', refId: t.id, severity: 'warning',
+        title: `${recipient ? recipient.name : 'The recipient'} declined your transfer of ₹${Number(t.amount).toFixed(2)}`,
+      });
       await conn.query('UPDATE money_transfers SET status = ? WHERE id = ?', [response, transferId]);
       return { transfer_id: transferId };
     });
