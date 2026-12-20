@@ -3,6 +3,7 @@
 <head>
     <!-- Login check + adds the login token to API requests. Must load first. -->
     <script src="../utils/auth.js"></script>
+    <script src="../utils/layout.js" defer></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Inventory · Penny Pilot</title>
@@ -17,8 +18,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
     <!-- Toastify -->
-    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
-    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0/src/toastify.min.css">
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0"></script>
 
     <!-- Premium Theme (shared) -->
     <link rel="stylesheet" href="../utils/theme.css">
@@ -26,54 +27,8 @@
     <link rel="stylesheet" href="inventory.css">
 </head>
 <body>
-    <!-- Floating Sidebar -->
-    <div class="sidebar">
-        <div class="sidebar-logo">
-            <div class="logo">
-                <div class="logo-icon"><i class="fas fa-coins"></i></div>
-                <div class="logo-text">Penny Pilot</div>
-            </div>
-        </div>
-
-        <div class="sidebar-menu">
-            <div class="menu-section">
-                <div class="menu-section-title">Overview</div>
-                <a href="../Dashboard/dashboard.html" class="menu-item">
-                    <i class="fas fa-chart-pie"></i><span>Dashboard</span>
-                </a>
-                <a href="../Investment/Investments.html" class="menu-item">
-                    <i class="fas fa-arrow-trend-up"></i><span>Investments</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Finance</div>
-                <a href="../MoneyTransfer/moneytransfer.html" class="menu-item">
-                    <i class="fas fa-right-left"></i><span>Money Transfer</span>
-                </a>
-                <a href="../Debts/debts.html" class="menu-item">
-                    <i class="fas fa-hand-holding-dollar"></i><span>Debts</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Workspace</div>
-                <a href="../Clients/clients.html" class="menu-item">
-                    <i class="fas fa-users"></i><span>Clients</span>
-                </a>
-                <a href="../Inventory/inventory.html" class="menu-item active">
-                    <i class="fas fa-boxes-stacked"></i><span>Inventory</span>
-                </a>
-                <a href="../HR/hr.html" class="menu-item">
-                    <i class="fas fa-id-badge"></i><span>HR &amp; Payroll</span>
-                </a>
-            </div>
-        </div>
-
-        <div class="logout-container">
-            <button class="logout-btn" id="logout-btn">
-                <i class="fas fa-arrow-right-from-bracket"></i><span>Sign Out</span>
-            </button>
-        </div>
-    </div>
+    <!-- Sidebar: filled in by utils/layout.js (same menu on every page) -->
+    <aside class="sidebar"></aside>
 
     <!-- Main Content -->
     <div class="main-content">

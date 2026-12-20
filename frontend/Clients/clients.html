@@ -3,6 +3,7 @@
 <head>
     <!-- Login check + adds the login token to API requests. Must load first. -->
     <script src="../utils/auth.js"></script>
+    <script src="../utils/layout.js" defer></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Clients · Penny Pilot</title>
@@ -17,67 +18,21 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
     <!-- Toastify -->
-    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0/src/toastify.min.css">
 
     <!-- Premium Theme -->
     <link rel="stylesheet" href="../utils/theme.css">
     <link rel="stylesheet" href="clients.css">
 
     <!-- Charts + libs -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.29/jspdf.plugin.autotable.min.js"></script>
-    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0"></script>
 </head>
 <body>
-    <!-- Floating Sidebar -->
-    <div class="sidebar">
-        <div class="sidebar-logo">
-            <div class="logo">
-                <div class="logo-icon"><i class="fas fa-coins"></i></div>
-                <div class="logo-text">Penny Pilot</div>
-            </div>
-        </div>
-
-        <div class="sidebar-menu">
-            <div class="menu-section">
-                <div class="menu-section-title">Overview</div>
-                <a href="../Dashboard/dashboard.html" class="menu-item">
-                    <i class="fas fa-chart-pie"></i><span>Dashboard</span>
-                </a>
-                <a href="../Investment/Investments.html" class="menu-item">
-                    <i class="fas fa-arrow-trend-up"></i><span>Investments</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Finance</div>
-                <a href="../MoneyTransfer/moneytransfer.html" class="menu-item">
-                    <i class="fas fa-right-left"></i><span>Money Transfer</span>
-                </a>
-                <a href="../Debts/debts.html" class="menu-item">
-                    <i class="fas fa-hand-holding-dollar"></i><span>Debts</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Workspace</div>
-                <a href="../Clients/clients.html" class="menu-item active">
-                    <i class="fas fa-users"></i><span>Clients</span>
-                </a>
-                <a href="../Inventory/inventory.html" class="menu-item">
-                    <i class="fas fa-boxes-stacked"></i><span>Inventory</span>
-                </a>
-                <a href="../HR/hr.html" class="menu-item">
-                    <i class="fas fa-id-badge"></i><span>HR &amp; Payroll</span>
-                </a>
-            </div>
-        </div>
-
-        <div class="logout-container">
-            <button class="logout-btn" id="logout-btn">
-                <i class="fas fa-arrow-right-from-bracket"></i><span>Sign Out</span>
-            </button>
-        </div>
-    </div>
+    <!-- Sidebar: filled in by utils/layout.js (same menu on every page) -->
+    <aside class="sidebar"></aside>
 
     <!-- Main Content -->
     <div class="main-content">
@@ -88,8 +43,8 @@
                     <p class="page-subtitle">Track every client, invoice, and revenue movement</p>
                 </div>
                 <div class="navbar-actions">
-                    <button class="notification-btn" id="client-reminder-toggle" aria-label="Payment reminders">
-                        <i class="fas fa-bell"></i>
+                    <button class="notification-btn" id="client-reminder-toggle" aria-label="Client payment reminders" title="Client payment reminders">
+                        <i class="fas fa-calendar-check"></i>
                         <span class="notification-badge" id="client-reminder-count" style="display: none;">0</span>
                     </button>
                     <div class="user-profile">
@@ -501,9 +456,9 @@
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
     <script src="../utils/toastify-utils.js?v=2"></script>
     <script src="../utils/premium-charts.js"></script>
     <script src="clients.js?v=2"></script>

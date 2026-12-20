@@ -70,7 +70,6 @@ const PdfExport = {
       // Set time to end of day for toDate to include the entire day
       toDateObj.setHours(23, 59, 59, 999)
 
-      console.log(`Filtering entries from ${fromDateObj.toISOString()} to ${toDateObj.toISOString()}`)
 
       fetch(`${BASE_URL}/get-entries?user_id=${currentUser.id}`)
         .then((response) => response.json())
@@ -88,7 +87,6 @@ const PdfExport = {
             return entryDate >= fromDateObj && entryDate <= toDateObj
           })
 
-          console.log(`Filtered to ${creditEntries.length} credit entries and ${debitEntries.length} debit entries`)
           yPos += 10
 
           // Add wallet and emergency fund balances

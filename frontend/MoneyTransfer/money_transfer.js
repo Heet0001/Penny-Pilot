@@ -160,7 +160,6 @@ function loadWalletBalance() {
 }
 
 function setupEventListeners() {
-  document.getElementById("logout-btn")?.addEventListener("click", handleLogout)
   
   // Add button event listeners
   document.getElementById("addButton")?.addEventListener("click", function(e) {
@@ -333,7 +332,6 @@ async function sendMoneyTransfer() {
     }
 
     // Create transfer
-    console.log(`Sending transfer to ${recipientEmail} for ₹${amount} as ${transferType}`)
     const transferResponse = await fetch(`${BASE_URL}/create-money-transfer`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -601,7 +599,6 @@ function respondToTransfer(transferId, action) {
     btn.style.opacity = "0.5";
   });
 
-  console.log(`Responding to transfer ${transferId} with action: ${action}`);
   
   fetch(`${BASE_URL}/respond-to-transfer`, {
     method: "POST",
@@ -622,7 +619,6 @@ function respondToTransfer(transferId, action) {
           transferElement.remove()
         }
 
-        console.log(`Transfer ${action} successfully:`, data);
         alert(`Transfer ${action} successfully!`);
 
         // Series of balance refreshes to ensure UI is updated
@@ -636,12 +632,10 @@ function respondToTransfer(transferId, action) {
         if (action === "accepted") {
           // First delayed refresh
           setTimeout(() => {
-            //console.log("First delayed wallet balance refresh");
             loadWalletBalance();
             
             // Second delayed refresh
             setTimeout(() => {
-             // console.log("Second delayed wallet balance refresh");
               loadWalletBalance();
             }, 2000);
           }, 1000);
@@ -712,6 +706,7 @@ function showTransferHistory() {
                 <input type="date" id="history-from-date" class="date-filter-input">
                 <label for="history-to-date">To:</label>
                 <input type="date" id="history-to-date" class="date-filter-input">
+                <input type="search" id="history-search" class="date-filter-input history-search" placeholder="Name or description" aria-label="Search transfers">
                 <button id="apply-date-filter" class="filter-btn">
                   <i class="fas fa-filter"></i> Apply Filter
                 </button>
@@ -808,10 +803,18 @@ function showTransferHistory() {
       })
     }
     
+    const historySearch = historyModal.querySelector("#history-search")
+    if (historySearch) {
+      historySearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && applyFilterBtn) applyFilterBtn.click()
+      })
+    }
+
     if (clearFilterBtn) {
       clearFilterBtn.addEventListener('click', () => {
         if (fromDateInput) fromDateInput.value = ""
         if (toDateInput) toDateInput.value = ""
+        if (historySearch) historySearch.value = ""
         const activeTab = historyModal.querySelector('.tab-btn.active')
         if (activeTab) {
           loadTransferHistory(activeTab.getAttribute('data-tab'))
@@ -859,6 +862,7 @@ function loadTransferHistory(type) {
   // Get date filter values
   const fromDate = document.getElementById("history-from-date")?.value || ""
   const toDate = document.getElementById("history-to-date")?.value || ""
+  const searchText = (document.getElementById("history-search")?.value || "").trim().toLowerCase()
 
   let endpoint
   switch (type) {
@@ -910,11 +914,18 @@ function loadTransferHistory(type) {
         })
       }
 
+      if (searchText) {
+        filteredTransfers = filteredTransfers.filter(transfer =>
+          [transfer.recipient_name, transfer.sender_name, transfer.description, transfer.transfer_type]
+            .some(value => String(value || "").toLowerCase().includes(searchText))
+        )
+      }
+
       if (filteredTransfers.length === 0) {
         contentElement.innerHTML = `
           <div class="empty-transfers">
             <i class="fas fa-exchange-alt"></i>
-            <p>No ${type} transfers found for the selected date range</p>
+            <p>No ${type} transfers match these filters</p>
           </div>
         `
         return
@@ -1027,7 +1038,6 @@ function respondToTransferHistory(transferId, action) {
     btn.style.opacity = "0.5";
   });
 
-  console.log(`Responding to transfer ${transferId} with action: ${action} from history view`);
 
   fetch(`${BASE_URL}/respond-to-transfer`, {
     method: "POST",
@@ -1046,7 +1056,6 @@ function respondToTransferHistory(transferId, action) {
       return response.json()
     })
     .then((data) => {
-      console.log(`Transfer ${action} successfully:`, data)
 
       if (data.success) {
         // Show success message
@@ -1074,11 +1083,9 @@ function respondToTransferHistory(transferId, action) {
           
           // Multiple delayed refreshes for wallet balance
           setTimeout(() => {
-          //  console.log("First delayed wallet balance refresh from history");
             loadWalletBalance();
             
             setTimeout(() => {
-             // console.log("Second delayed wallet balance refresh from history");
               loadWalletBalance();
             }, 2000);
           }, 1000);

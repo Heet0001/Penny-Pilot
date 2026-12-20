@@ -3,6 +3,7 @@
 <head>
     <!-- Login check + adds the login token to API requests. Must load first. -->
     <script src="../utils/auth.js"></script>
+    <script src="../utils/layout.js" defer></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="/favicon.ico" type="image/x-icon">
@@ -17,14 +18,14 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
     <!-- Swiper -->
-    <link rel="stylesheet" href="https://unpkg.com/swiper/swiper-bundle.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@14.5.0/swiper-bundle.min.css">
 
     <!-- Charts -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3"></script>
 
     <!-- Toastify (professional notifications) -->
-    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
-    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0/src/toastify.min.css">
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/toastify-js@1.12.0"></script>
     <script src="../utils/toastify-utils.js"></script>
 
     <!-- Premium Theme -->
@@ -33,54 +34,8 @@
 
 </head>
 <body>
-    <!-- Floating Sidebar -->
-    <div class="sidebar">
-        <div class="sidebar-logo">
-            <div class="logo">
-                <div class="logo-icon"><i class="fas fa-coins"></i></div>
-                <div class="logo-text">Penny Pilot</div>
-            </div>
-        </div>
-
-        <div class="sidebar-menu">
-            <div class="menu-section">
-                <div class="menu-section-title">Overview</div>
-                <a href="#" class="menu-item active">
-                    <i class="fas fa-chart-pie"></i><span>Dashboard</span>
-                </a>
-                <a href="../Investment/Investments.html" class="menu-item">
-                    <i class="fas fa-arrow-trend-up"></i><span>Investments</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Finance</div>
-                <a href="../MoneyTransfer/moneytransfer.html" class="menu-item">
-                    <i class="fas fa-right-left"></i><span>Money Transfer</span>
-                </a>
-                <a href="../Debts/debts.html" class="menu-item">
-                    <i class="fas fa-hand-holding-dollar"></i><span>Debts</span>
-                </a>
-            </div>
-            <div class="menu-section">
-                <div class="menu-section-title">Workspace</div>
-                <a href="../Clients/clients.html" class="menu-item">
-                    <i class="fas fa-users"></i><span>Clients</span>
-                </a>
-                <a href="../Inventory/inventory.html" class="menu-item">
-                    <i class="fas fa-boxes-stacked"></i><span>Inventory</span>
-                </a>
-                <a href="../HR/hr.html" class="menu-item">
-                    <i class="fas fa-id-badge"></i><span>HR &amp; Payroll</span>
-                </a>
-            </div>
-        </div>
-
-        <div class="logout-container">
-            <button class="logout-btn" id="logout-btn">
-                <i class="fas fa-arrow-right-from-bracket"></i><span>Sign Out</span>
-            </button>
-        </div>
-    </div>
+    <!-- Sidebar: filled in by utils/layout.js (same menu on every page) -->
+    <aside class="sidebar"></aside>
 
     <!-- Main Content -->
     <div class="main-content">
@@ -171,11 +126,23 @@
                 <div class="transactions-container">
                     <div class="section-header">
                         <div class="section-title">Recent Transactions</div>
-                        <div>Last 30 days</div>
+                        <div class="transaction-count" id="transaction-count">0 transactions</div>
+                    </div>
+                    <div class="transaction-tools">
+                        <div class="transaction-search">
+                            <i class="fas fa-search" aria-hidden="true"></i>
+                            <input type="search" id="transaction-search" placeholder="Search description or category" aria-label="Search transactions">
+                        </div>
+                        <select id="transaction-type-filter" aria-label="Filter by type">
+                            <option value="all">All</option>
+                            <option value="credit">Income</option>
+                            <option value="debit">Expenses</option>
+                        </select>
                     </div>
                     <div class="transaction-list" id="transaction-list">
                         <!-- Loaded dynamically -->
                     </div>
+                    <button type="button" class="transaction-more" id="transaction-more" hidden>Show more</button>
                 </div>
             </div>
         </div>
@@ -357,7 +324,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
-    <script src="https://unpkg.com/swiper/swiper-bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/swiper@14.5.0/swiper-bundle.min.js"></script>
     <script src="../utils/premium-charts.js"></script>
     <script src="/utils/pdf-export.js"></script>
     <script src="Dashboard_script.js"></script>

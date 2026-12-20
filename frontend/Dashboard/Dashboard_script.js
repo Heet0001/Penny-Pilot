@@ -593,13 +593,24 @@ document.addEventListener("DOMContentLoaded", function () {
             amounts
         };
     }
-    function displayTransactions(transactions) {
-        const transactionList = document.getElementById("transaction-list");
-        if (!transactionList) return;
-    
-        // Clear existing transactions
-        transactionList.innerHTML = "";
+    // Transaction list: search, type filter and "Show more" paging
+    const TRANSACTION_PAGE = 20;
+    let transactionState = { all: [], shown: TRANSACTION_PAGE };
 
+    (function bindTransactionTools() {
+        const search = document.getElementById("transaction-search");
+        const type = document.getElementById("transaction-type-filter");
+        const more = document.getElementById("transaction-more");
+        let timer;
+        if (search) search.addEventListener("input", () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { transactionState.shown = TRANSACTION_PAGE; renderTransactionList(); }, 150);
+        });
+        if (type) type.addEventListener("change", () => { transactionState.shown = TRANSACTION_PAGE; renderTransactionList(); });
+        if (more) more.addEventListener("click", () => { transactionState.shown += TRANSACTION_PAGE; renderTransactionList(); });
+    })();
+
+    function displayTransactions(transactions) {
         const sortedTransactions = [...transactions].sort((a, b) => {
             const dateDiff = new Date(b.entry_date) - new Date(a.entry_date);
             if (dateDiff !== 0) return dateDiff;
@@ -609,9 +620,31 @@ document.addEventListener("DOMContentLoaded", function () {
             const bTime = b.created_at ? new Date(b.created_at) : 0;
             return bTime - aTime;
         });
-    
-        // Display all transactions (already sorted)
-        sortedTransactions.forEach(transaction => {
+        transactionState = { all: sortedTransactions, shown: TRANSACTION_PAGE };
+        renderTransactionList();
+    }
+
+    function renderTransactionList() {
+        const transactionList = document.getElementById("transaction-list");
+        if (!transactionList) return;
+        transactionList.innerHTML = "";
+
+        const query = (document.getElementById("transaction-search")?.value || "").trim().toLowerCase();
+        const type = document.getElementById("transaction-type-filter")?.value || "all";
+        const matches = transactionState.all.filter(t =>
+            (type === "all" || t.type === type) &&
+            (!query || `${t.description || ""} ${t.category || ""}`.toLowerCase().includes(query))
+        );
+        const visible = matches.slice(0, transactionState.shown);
+
+        if (!visible.length) {
+            const empty = document.createElement("div");
+            empty.className = "transaction-empty";
+            empty.textContent = transactionState.all.length ? "No transactions match your search." : "No transactions yet. Use the + button to add one.";
+            transactionList.appendChild(empty);
+        }
+
+        visible.forEach(transaction => {
 
             const transactionItem = document.createElement("div");
             transactionItem.className = "transaction-item";
@@ -653,15 +686,18 @@ document.addEventListener("DOMContentLoaded", function () {
             transactionList.appendChild(transactionItem);
         });
     
-        // Update the section header to show total count
-        const sectionHeader = document.querySelector(".section-header");
-        if (sectionHeader) {
-            const countElement = sectionHeader.querySelector(".transaction-count") || document.createElement("div");
-            countElement.className = "transaction-count";
-            countElement.textContent = `${transactions.length} transactions`;
-            if (!sectionHeader.querySelector(".transaction-count")) {
-                sectionHeader.appendChild(countElement);
-            }
+        const countElement = document.getElementById("transaction-count");
+        if (countElement) {
+            const total = transactionState.all.length;
+            countElement.textContent = matches.length === total
+                ? `${total} transaction${total === 1 ? "" : "s"}`
+                : `${matches.length} of ${total}`;
+        }
+        const more = document.getElementById("transaction-more");
+        if (more) {
+            const left = matches.length - visible.length;
+            more.hidden = left <= 0;
+            more.textContent = `Show more (${left} left)`;
         }
     }
     function formatDate(dateString) {

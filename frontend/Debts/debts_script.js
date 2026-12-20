@@ -179,14 +179,6 @@ document.querySelectorAll('input[type="date"]').forEach(input => {
 });
 
 
-// Menu items
-document.querySelectorAll('.menu-item').forEach(item => {
-    item.addEventListener('click', function() {
-        document.querySelectorAll('.menu-item').forEach(i => i.classList.remove('active'));
-        this.classList.add('active');
-    });
-});
-
 // Stacked Scroll Effect
 const slidingSection = document.querySelector('.sliding-section');
 const mainContent = document.querySelector('.main-content');
@@ -347,8 +339,8 @@ function createDebtCharts(debts) {
       return;
     }
     
-    debtListContainer.innerHTML = '<div class="chart-row"><canvas id="givenPieChart"></canvas><canvas id="takenPieChart"></canvas></div>';
-    debtStatsContainer.innerHTML = '<div class="chart-row"><canvas id="givenBarChart"></canvas><canvas id="takenBarChart"></canvas></div>';
+    debtListContainer.innerHTML = '<div class="chart-row"><div class="chart-cell"><canvas id="givenPieChart"></canvas></div><div class="chart-cell"><canvas id="takenPieChart"></canvas></div></div>';
+    debtStatsContainer.innerHTML = '<div class="chart-row"><div class="chart-cell"><canvas id="givenBarChart"></canvas></div><div class="chart-cell"><canvas id="takenBarChart"></canvas></div></div>';
   
     // Separate debts by type
     const givenDebts = debts.filter(debt => debt.debt_type === 'given');
@@ -623,6 +615,7 @@ function displayCombinedDebtList(debts, transactions) {
     // Get date filter values
     const fromDate = document.getElementById("debt-from-date")?.value || ""
     const toDate = document.getElementById("debt-to-date")?.value || ""
+    const searchText = (document.getElementById("debt-search")?.value || "").trim().toLowerCase()
 
     // Filter out debts with remaining_amount <= 0
     const filteredDebts = debts.filter(debt => parseFloat(debt.remaining_amount || debt.amount) > 0);
@@ -671,8 +664,23 @@ function displayCombinedDebtList(debts, transactions) {
         })
     }
 
+    if (searchText) {
+        filteredItems = filteredItems.filter(item =>
+            [item.data.counterparty, item.data.description, item.data.transaction_type, item.data.debt_type]
+                .some(value => String(value || "").toLowerCase().includes(searchText))
+        )
+    }
+
     // Sort by date (newest first)
     filteredItems.sort((a, b) => b.sortKey - a.sortKey);
+
+    if (!filteredItems.length) {
+        const empty = document.createElement("div");
+        empty.className = "debt-empty";
+        empty.textContent = allItems.length ? "No debts match these filters." : "No open debts. Use the + button to record one.";
+        container.appendChild(empty);
+        return;
+    }
 
     // Display items
     filteredItems.forEach(item => {
@@ -722,7 +730,7 @@ function displayCombinedDebtList(debts, transactions) {
             icon = isIn ? "fa-hand-holding-usd" : "fa-money-bill-wave";
             amountClass = isIn ? "debt-in" : "debt-out";
             amountSign = isIn ? "+" : "-";
-            title = txn.description || (isIn ? "Payment received" : "Payment sent");
+            title = window.escapeHtml(txn.description || (isIn ? "Payment received" : "Payment sent"));
             subtitle = item.date.toLocaleDateString();
         }
 
@@ -751,7 +759,8 @@ function displayCombinedDebtList(debts, transactions) {
                 showDebtDetails(item.data);
             } else {
                 // Optional: Show transaction details modal
-                alert(`Transaction Details:\n${title}\nAmount: ${amountSign}₹${item.data.amount.toFixed(2)}\nDate: ${item.date.toLocaleDateString()}`);
+                const label = item.data.description || (item.data.transaction_type === "collection" ? "Payment received" : "Payment sent");
+                alert(`Transaction Details:\n${label}\nAmount: ${amountSign}₹${Number(item.data.amount).toFixed(2)}\nDate: ${item.date.toLocaleDateString()}`);
             }
         });
 
@@ -936,7 +945,7 @@ function displayPaymentHistory(transactions) {
             <td style="padding: 8px; text-align: left;">${new Date(txn.transaction_date).toLocaleDateString()}</td>
             <td style="padding: 8px; text-align: left;">${typeText}</td>
             <td style="padding: 8px; text-align: right; color: ${amountColor}">₹${parseFloat(txn.amount).toFixed(2)}</td>
-            <td style="padding: 8px; text-align: left;">${txn.description || "-"}</td>
+            <td style="padding: 8px; text-align: left;">${window.escapeHtml(txn.description || "-")}</td>
         `;
         tbody.appendChild(row);
     });
@@ -1095,8 +1104,12 @@ function checkOverdueDebts(debts) {
         notificationContainer.appendChild(card);
     });
 
-    // Show panel automatically when landing on Debts if there are notifications
-    notificationContainer.style.display = "block";
+    // Open the panel by itself only on the first visit of this browser session;
+    // after that the badge on the clock button shows the count.
+    if (!sessionStorage.getItem("debtPanelShown")) {
+        notificationContainer.style.display = "block";
+        sessionStorage.setItem("debtPanelShown", "1");
+    }
 
     // Toggle behaviour via bell button (only set up once)
     if (!notificationToggle.dataset.bound) {
@@ -1292,7 +1305,6 @@ document.getElementById("save-entry")?.addEventListener("click", function() {
             return body;
         })
         .then((data) => {
-            console.log("Debt Received Successfully:", data);
             showToastSuccess("💰 Debt received successfully!");
 
 
@@ -1373,7 +1385,6 @@ document.getElementById("save-debit")?.addEventListener("click", function() {
             return body;
         })
         .then((data) => {
-            console.log("Debt Given Successfully:", data);
             showToastSuccess("💸 Debt given successfully!");
 
 
@@ -1531,9 +1542,15 @@ document.addEventListener("DOMContentLoaded", function() {
         loadDebts()
     })
 
+    document.getElementById("debt-search")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") loadDebts()
+    })
+
     document.getElementById("clear-debt-filter")?.addEventListener("click", () => {
         if (fromDateInput) fromDateInput.value = ""
         if (toDateInput) toDateInput.value = ""
+        const debtSearch = document.getElementById("debt-search")
+        if (debtSearch) debtSearch.value = ""
         loadDebts()
     })
     

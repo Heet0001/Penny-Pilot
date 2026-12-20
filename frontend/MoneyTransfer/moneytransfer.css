@@ -209,3 +209,5 @@
   line-height: 1.45;
 }
 .loan-hint i { margin-right: 6px; }
+
+.history-search { min-width: 170px; }

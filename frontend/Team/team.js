@@ -10,7 +10,6 @@ const TEAM_BASE_URL = window.location.origin;
 // Initialization
 
 document.addEventListener('DOMContentLoaded', function () {
-    console.log('Team & Payroll Module Initialized');
 
     checkTeamAuthentication();
     setupTeamEventListeners();
@@ -214,15 +213,6 @@ function setupTeamEventListeners() {
         teamForm.addEventListener('submit', handleTeamSubmit);
     }
 
-    const logoutBtn = document.getElementById('logout-btn');
-    if (logoutBtn) {
-        logoutBtn.addEventListener('click', function () {
-            localStorage.removeItem('userData');
-            localStorage.removeItem('currentUser');
-            localStorage.removeItem('isAuthenticated');
-            window.location.href = '../Loginpage/index.html';
-        });
-    }
 
     // Close modal on outside click
     window.addEventListener('click', function (event) {

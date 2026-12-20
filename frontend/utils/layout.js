@@ -119,6 +119,8 @@
     if (icon && user && user.name && !icon.textContent.trim()) icon.textContent = user.name.charAt(0).toUpperCase();
     var tip = document.getElementById('username-tooltip');
     if (tip && user && user.name && !tip.textContent.trim()) tip.textContent = user.name;
+    var greeting = document.getElementById('user-name');
+    if (greeting && user && user.name && /^(user)?$/i.test(greeting.textContent.trim())) greeting.textContent = user.name;
   }
 
   function init() {

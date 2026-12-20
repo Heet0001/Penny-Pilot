@@ -33,7 +33,10 @@ export function createInvestmentsRouter({ pool, requireAuth }) {
 
   router.post('/api/buy-stock', requireAuth, asyncHandler(async (req, res) => {
     const userId = req.user.id;
-    const stockName = requireText(req.body.stock_name, 'stock_name', 100).toUpperCase();
+    const stockName = requireText(req.body.stock_name, 'stock_name', 30).toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9.&_-]{0,29}$/.test(stockName)) {
+      throw new HttpError(400, 'Stock symbol may only contain letters, numbers and . & _ -');
+    }
     const buyPrice = parseAmount(req.body.buy_price, 'buy_price');
     const quantity = parsePositiveInt(req.body.quantity, 'quantity');
     const buyDate = parseDate(req.body.buy_date, 'buy_date');

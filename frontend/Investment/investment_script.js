@@ -140,7 +140,7 @@ function displayInvestments(investments) {
       </div>
       <div class="transaction-details">
         <div class="transaction-title">
-          ${investment.stock_name}
+          ${window.escapeHtml(investment.stock_name)}
           <span class="current-price-badge">
             Current: ₹${Number(investment.current_price).toFixed(2)}
           </span>
@@ -153,7 +153,7 @@ function displayInvestments(investments) {
         <div class="transaction-amount" style="color: ${profitLossColor}">
           ₹${profitLoss.toFixed(2)} (${investment.profit_loss_percentage}%)
         </div>
-        <button class="sell-btn" onclick="openSellModal('${investment.stock_name}', ${investment.quantity}, ${investment.current_price}, ${investment.id})">
+        <button class="sell-btn" onclick="const d = this.closest('.transaction-item').dataset; openSellModal(d.stockName, Number(d.quantity), Number(d.currentPrice), Number(d.investmentId))">
           <i class="fas fa-money-bill-wave"></i> Sell
         </button>
       </div>
@@ -165,7 +165,6 @@ function displayInvestments(investments) {
 
 // Function to open sell modal with pre-filled data
 function openSellModal(stockName, maxQuantity, currentPrice, investmentId) {
-  console.log('Opening sell modal for:', { stockName, maxQuantity, currentPrice, investmentId });
   
   const modal = document.getElementById('entry-modal');
   const stockInput = document.getElementById('sell-stock-input');
@@ -1372,7 +1371,6 @@ function formatIndianStockSymbol(symbol) {
 
 // Function to fetch stock details
 async function fetchStockDetails(stockName) {
-  console.log('Fetching stock details for:', stockName);
   
   try {
     const currentUser = JSON.parse(localStorage.getItem("currentUser"));
@@ -1394,14 +1392,12 @@ async function fetchStockDetails(stockName) {
     }
 
     const data = await response.json();
-    console.log('Available investments:', data.investments);
     
     const matchingInvestment = data.investments.find(inv => 
       inv.stock_name.toUpperCase() === stockName.toUpperCase() && 
       inv.status === 'active'
     );
 
-    console.log('Matching investment:', matchingInvestment);
 
     if (!matchingInvestment) {
       showErrorMessage(`❌ No active investment found for ${stockName}. Please check the stock name.`);
@@ -1418,7 +1414,7 @@ async function fetchStockDetails(stockName) {
     const holdingsDetails = document.getElementById('current-holdings-details');
     if (holdingsDetails) {
       holdingsDetails.innerHTML = `
-        <p><strong>Stock:</strong> ${matchingInvestment.stock_name}</p>
+        <p><strong>Stock:</strong> ${window.escapeHtml(matchingInvestment.stock_name)}</p>
         <p><strong>Current Holdings:</strong> ${matchingInvestment.quantity} shares</p>
         <p><strong>Buy Price:</strong> ₹${Number(matchingInvestment.buy_price).toFixed(2)}</p>
         <p><strong>Current Price:</strong> ₹${Number(matchingInvestment.current_price).toFixed(2)}</p>
@@ -1486,7 +1482,6 @@ async function fetchStockDetails(stockName) {
     }
 
     showSuccessMessage(`✅ Stock details loaded for ${matchingInvestment.stock_name}`);
-    console.log('Stock details successfully loaded and form populated');
     return true;
 
   } catch (error) {
@@ -1525,7 +1520,6 @@ function updateExpectedReturn(currentPrice, quantity) {
 async function handleSellStock(event) {
   event.preventDefault();
   
-  console.log('handleSellStock called');
 
   const form = document.getElementById('sell-stock-form');
   const stockInput = document.getElementById('sell-stock-input');
@@ -1559,7 +1553,6 @@ async function handleSellStock(event) {
   const sellPrice = parseFloat(sellPriceInput.value);
   const sellDate = dateInput.value;
 
-  console.log('Form values:', { stockName, sellQuantity, maxQuantity, sellPrice, sellDate });
 
   // Validation checks with more specific error messages
   if (!stockName) {
@@ -1614,7 +1607,6 @@ async function handleSellStock(event) {
     return;
   }
 
-  console.log('Investment ID:', investmentId);
 
   try {
     if (sellBtn) {
@@ -1632,7 +1624,6 @@ async function handleSellStock(event) {
       partial_sale: maxQuantity ? sellQuantity < maxQuantity : false
     };
 
-    console.log("Selling stock with data:", sellData);
 
     // Call API to sell stock
     const response = await fetch(`${BASE_URL}/api/sell-stock`, {
@@ -1683,7 +1674,6 @@ async function handleSellStock(event) {
         await fetchWalletBalance();
         displayWalletBalance();
         refreshChartsAndUI();
-        console.log("Data refreshed after stock sale");
       } catch (refreshError) {
         console.error("Error refreshing data:", refreshError);
       }
@@ -2208,5 +2198,3 @@ document.addEventListener("DOMContentLoaded", () => {
 
 // Make openSellModal globally available for onclick handlers
 window.openSellModal = openSellModal;
-
-console.log("Investment script loaded successfully!");

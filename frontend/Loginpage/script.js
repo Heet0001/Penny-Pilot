@@ -194,7 +194,6 @@ function logout() {
     })
     .then(response => response.json())
     .then(data => {
-        console.log('Logout successful:', data.message);
     })
     .catch(error => {
         console.error('Error during logout:', error);

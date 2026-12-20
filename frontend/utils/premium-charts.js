@@ -227,6 +227,63 @@
         },
     });
 
+    // ---- Light / dark theme (utils/layout.js fires 'penny:themechange') ----
+    const THEME_COLORS = {
+        light: { text: '#0A0A0A', muted: '#737373', grid: 'rgba(10, 10, 10, 0.06)', segmentBorder: '#FFFFFF' },
+        dark:  { text: '#E5E5E8', muted: '#9B9BA3', grid: 'rgba(255, 255, 255, 0.08)', segmentBorder: '#151518' },
+    };
+
+    function themeColors() {
+        return THEME_COLORS[document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'];
+    }
+
+    function applyThemeDefaults(c) {
+        Chart.defaults.color = c.muted;
+        Chart.defaults.borderColor = c.grid;
+        if (Chart.defaults.plugins && Chart.defaults.plugins.legend && Chart.defaults.plugins.legend.labels) {
+            Chart.defaults.plugins.legend.labels.color = c.text;
+        }
+        if (Chart.defaults.plugins && Chart.defaults.plugins.title) Chart.defaults.plugins.title.color = c.muted;
+        ['linear', 'category', 'time', 'logarithmic'].forEach((name) => {
+            const scale = Chart.defaults.scales && Chart.defaults.scales[name];
+            if (!scale) return;
+            if (scale.grid) { scale.grid.color = c.grid; scale.grid.borderColor = c.grid; scale.grid.tickColor = c.grid; }
+            if (scale.ticks) scale.ticks.color = c.muted;
+        });
+    }
+
+    function restyleChart(chart, c) {
+        const o = chart.options || {};
+        const plugins = o.plugins || {};
+        if (plugins.legend && plugins.legend.labels) plugins.legend.labels.color = c.text;
+        if (plugins.title) plugins.title.color = c.muted;
+        Object.values(o.scales || {}).forEach((scale) => {
+            if (scale.ticks) scale.ticks.color = c.muted;
+            if (scale.grid) scale.grid.color = c.grid;
+        });
+        // Doughnut / pie segment borders match the card background.
+        const type = chart.config && chart.config.type;
+        if (type === 'doughnut' || type === 'pie') {
+            (chart.data.datasets || []).forEach((ds) => { ds.borderColor = c.segmentBorder; });
+        }
+    }
+
+    applyThemeDefaults(themeColors());
+
+    // New charts pick up the current theme.
+    Chart.register({
+        id: 'pennyTheme',
+        beforeInit(chart) { restyleChart(chart, themeColors()); },
+    });
+
+    document.addEventListener('penny:themechange', () => {
+        const c = themeColors();
+        applyThemeDefaults(c);
+        Object.values(Chart.instances || {}).forEach((chart) => {
+            try { restyleChart(chart, c); chart.update('none'); } catch (e) { /* chart being destroyed */ }
+        });
+    });
+
     // Expose palette for any page that wants it
-    window.PennyPilotChartTheme = { palette, seriesColors, hexToRgba };
+    window.PennyPilotChartTheme = { palette, seriesColors, hexToRgba, themeColors };
 })();

@@ -29,7 +29,6 @@ function inr(n) {
 
 // Initialize Application
 document.addEventListener('DOMContentLoaded', function() {
-    console.log('Client Management Module Initialized');
     
     // Check authentication
     checkAuthentication();
@@ -138,12 +137,7 @@ function setupEventListeners() {
     if (invoiceDueDateInput) {
         invoiceDueDateInput.value = dueDate.toISOString().split('T')[0];
     }
-    
-    // Setup logout button
-    const logoutBtn = document.getElementById('logout-btn');
-    if (logoutBtn) {
-        logoutBtn.addEventListener('click', logout);
-    }
+
 }
 
 // Load Clients from Server (no offline copies or demo data: what you see is what is saved)

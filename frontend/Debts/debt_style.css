@@ -27,6 +27,7 @@
 }
 .charts-container .swiper-container { height: auto; min-height: var(--chart-min-swiper-height); }
 .charts-container .swiper-slide { padding: 0 !important; }
+.charts-container .swiper-slide > * { width: 100%; }
 
 .chart-row {
     display: grid;
@@ -49,6 +50,8 @@
     max-height: var(--chart-canvas-height) !important;
     transition: transform 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out), border-color 0.22s var(--ease-out);
 }
+/* Chart.js needs one container per chart to size it correctly */
+.chart-cell { position: relative; min-width: 0; height: var(--chart-canvas-height); }
 .chart-row canvas:hover {
     transform: translateY(-2px);
     border-color: var(--border-strong);
@@ -194,3 +197,6 @@
   background: #eef2ff;
   vertical-align: middle;
 }
+
+.debt-search { min-width: 150px; }
+.debt-empty { padding: 1.5rem; text-align: center; color: var(--text-secondary); font-size: 14px; }

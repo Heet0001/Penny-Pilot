@@ -3,7 +3,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
     gap: 1.25rem;
-    padding: 0 var(--content-px, 2rem) 2rem;
+    padding: 1.25rem var(--content-px, 2rem) 2rem;
 }
 
 .profile-card {

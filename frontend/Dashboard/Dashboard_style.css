@@ -95,16 +95,59 @@
 
 /* Transactions panel */
 .transactions-section { padding: 0 var(--content-px) 2rem; margin-top: 1.5rem; }
-.transactions-container .section-header { margin-bottom: 1rem; }
-.transactions-container .section-header > div:last-child {
-    font-size: 11.5px !important;
-    color: var(--text-secondary) !important;
-    background: var(--slate-50);
-    padding: 5px 11px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    font-weight: 600;
+.transactions-container .section-header { margin-bottom: 0.75rem; }
+
+.transaction-tools {
+    display: flex;
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
 }
+.transaction-search {
+    position: relative;
+    flex: 1 1 220px;
+}
+.transaction-search i {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+.transaction-search input,
+.transaction-tools select {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+}
+.transaction-search input { padding-left: 34px; }
+.transaction-tools select { width: auto; min-width: 130px; }
+.transaction-empty {
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 14px;
+}
+.transaction-more {
+    display: block;
+    margin: 1rem auto 0;
+    padding: 9px 22px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.transaction-more:hover { background: var(--bg-hover); }
 
 .transaction-list {
     max-height: none;
