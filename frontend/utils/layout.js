@@ -38,12 +38,12 @@
     if (remember) {
       try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* private mode */ }
     }
-    var btn = document.getElementById('theme-toggle');
-    if (btn) {
-      btn.querySelector('i').className = 'fas ' + (theme === 'dark' ? 'fa-sun' : 'fa-moon');
-      btn.querySelector('span').textContent = theme === 'dark' ? 'Light mode' : 'Dark mode';
-      btn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
-    }
+    var buttons = document.querySelectorAll('#theme-toggle [data-theme-choice]');
+    Array.prototype.forEach.call(buttons, function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-theme-choice') === theme ? 'true' : 'false');
+    });
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B0B0D' : '#FFFFFF');
     document.dispatchEvent(new CustomEvent('penny:themechange', { detail: { theme: theme } }));
   }
 
@@ -71,8 +71,12 @@
         '<div class="logo-text">Penny Pilot</div></a></div>' +
       '<nav class="sidebar-menu" aria-label="Main">' + sections + '</nav>' +
       '<div class="logout-container">' +
-        '<button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">' +
-          '<i class="fas fa-moon" aria-hidden="true"></i><span>Dark mode</span></button>' +
+        '<div class="theme-toggle" id="theme-toggle" role="group" aria-label="Theme">' +
+          '<button type="button" data-theme-choice="light" title="White theme" aria-pressed="false">' +
+            '<i class="fas fa-sun" aria-hidden="true"></i><span>White</span></button>' +
+          '<button type="button" data-theme-choice="dark" title="Black theme" aria-pressed="false">' +
+            '<i class="fas fa-moon" aria-hidden="true"></i><span>Black</span></button>' +
+        '</div>' +
         '<button type="button" class="logout-btn" id="logout-btn">' +
           '<i class="fas fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Sign Out</span></button>' +
       '</div>';
@@ -128,8 +132,9 @@
     if (sidebar) {
       sidebar.innerHTML = sidebarHtml();
       setUpMobileMenu(sidebar);
-      document.getElementById('theme-toggle').addEventListener('click', function () {
-        setTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+      document.getElementById('theme-toggle').addEventListener('click', function (e) {
+        var choice = e.target.closest('[data-theme-choice]');
+        if (choice) setTheme(choice.getAttribute('data-theme-choice'), true);
       });
       setTheme(currentTheme(), false);
     }
