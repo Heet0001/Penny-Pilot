@@ -57,16 +57,17 @@ export function createAuthRouter({ pool }) {
       throw new HttpError(429, 'Too many failed attempts. Please wait 15 minutes and try again.');
     }
 
-    const [rows] = await pool.query('SELECT id, name, email, password FROM users WHERE email = ?', [email]);
+    const [rows] = await pool.query(
+      'SELECT id, name, email, password, token_version, deleted_at FROM users WHERE email = ?', [email]);
     const row = rows[0];
-    const ok = row && /^\$2[aby]\$/.test(row.password) && await bcrypt.compare(password, row.password);
+    const ok = row && !row.deleted_at && /^\$2[aby]\$/.test(row.password) && await bcrypt.compare(password, row.password);
     if (!ok) {
       recordFailedLogin(limiterKey);
       throw new HttpError(401, 'Invalid email or password');
     }
     clearLoginAttempts(limiterKey);
     const user = { id: row.id, name: row.name, email: row.email };
-    res.json({ success: true, user, token: signToken(user) });
+    res.json({ success: true, user, token: signToken({ ...user, token_version: row.token_version }) });
   }));
 
   // Tokens are stateless; the client just forgets it. Kept for compatibility.

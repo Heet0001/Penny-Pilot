@@ -1,9 +1,7 @@
 // Inventory & Procurement frontend logic
 // Communicates with /api/inventory/* on the backend.
 
-const INV_BASE_URL = window.location.hostname === 'localhost'
-    ? 'http://localhost:3000'
-    : window.location.origin;
+const INV_BASE_URL = window.location.origin;
 
 let invCurrentUser = null;
 let invSuppliers = [];

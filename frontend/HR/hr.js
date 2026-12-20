@@ -1,9 +1,7 @@
 // HR & Payroll - frontend logic
 // Talks to /api/hr/* on the backend
 
-const HR_BASE_URL = window.location.hostname === 'localhost'
-    ? 'http://localhost:3000'
-    : window.location.origin;
+const HR_BASE_URL = window.location.origin;
 
 let hrUser = null;
 let hrEmployees = [];

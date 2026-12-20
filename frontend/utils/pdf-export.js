@@ -62,9 +62,7 @@ const PdfExport = {
     loadingOverlay.appendChild(loadingSpinner)
     document.body.appendChild(loadingOverlay)
 
-    const BASE_URL = window.location.hostname === "localhost"
-      ? "http://localhost:3000"
-      : window.location.origin;
+    const BASE_URL = window.location.origin;
 
     if (reportType === "partial") {
       const fromDateObj = new Date(fromDate)

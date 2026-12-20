@@ -1,6 +1,4 @@
-const BASE_URL = window.location.hostname === "localhost"
-  ? "http://localhost:3000"
-  : window.location.origin;
+const BASE_URL = window.location.origin;
 
 document.addEventListener("DOMContentLoaded", () => {
   const currentUser = JSON.parse(localStorage.getItem("currentUser"))

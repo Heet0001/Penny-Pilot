@@ -43,6 +43,7 @@ async function emergency(u) { return (await call('GET', '/get-emergency-fund', {
 before(async () => {
   if (!enabled) return;
   process.env.MYSQLDATABASE = DB;
+  process.env.REQUEST_LOG = 'false';
   process.env.AUTH_SECRET = 'test-secret-'.padEnd(48, 'x');
   const admin = await mysql.createConnection({
     host: process.env.MYSQLHOST, port: Number(process.env.MYSQLPORT || 3306),
@@ -432,4 +433,68 @@ test('invoices: numbered, paid records income, unpaid removes it, overdue is aut
   r = await call('POST', '/api/invoices', { token: a.token, body: { client_id: clientId, amount: 70, description: 'Late', due_date: daysAgo(2), status: 'sent' } });
   const list = (await call('GET', `/api/invoices/${clientId}`, { token: a.token })).data.invoices;
   assert.equal(list.find((i) => i.id === r.data.invoice_id).status, 'overdue');
+});
+
+test('account: profile, password change signs out other sessions, export, delete', opts, async () => {
+  const email = 'c@example.test';
+  assert.equal((await call('POST', '/signup', { body: { name: 'Carol', email, password: 'Secret@123' } })).status, 201);
+  const login = async (e, p) => call('POST', '/signin', { body: { email: e, password: p } });
+  const first = (await login(email, 'Secret@123')).data.token;
+  const second = (await login(email, 'Secret@123')).data.token;
+
+  // Profile: name change needs no password; email change does.
+  let r = await call('PUT', '/api/account/profile', { token: first, body: { name: 'Carol K', email } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await call('GET', '/api/me', { token: second })).data.user.name, 'Carol K');
+  r = await call('PUT', '/api/account/profile', { token: first, body: { name: 'Carol K', email: 'a@example.test', current_password: 'Secret@123' } });
+  assert.equal(r.status, 400, 'email already used by Alice');
+  r = await call('PUT', '/api/account/profile', { token: first, body: { name: 'Carol K', email: 'carol@example.test' } });
+  assert.equal(r.status, 400, 'email change without password');
+
+  // Password change: wrong current password refused; success signs out other sessions.
+  r = await call('PUT', '/api/account/password', { token: first, body: { current_password: 'nope', new_password: 'Better#456' } });
+  assert.equal(r.status, 400);
+  r = await call('PUT', '/api/account/password', { token: first, body: { current_password: 'Secret@123', new_password: 'Better#456' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const fresh = r.data.token;
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await call('GET', '/api/me', { token: second })).status, 401, 'old session is signed out');
+  assert.equal((await call('GET', '/api/me', { token: fresh })).status, 200, 'this session continues');
+  assert.equal((await login(email, 'Secret@123')).status, 401);
+  assert.equal((await login(email, 'Better#456')).status, 200);
+
+  // Log out everywhere.
+  r = await call('POST', '/api/account/logout-everywhere', { token: fresh });
+  assert.equal(r.status, 200);
+  assert.equal((await call('GET', '/api/me', { token: fresh })).status, 401);
+  const current = r.data.token;
+
+  // Export contains own data only.
+  await call('POST', '/add-credit', { token: current, body: { amount: 50, category: 'Salary', entry_date: TODAY } });
+  r = await call('GET', '/api/account/export', { token: current });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.account.email, email);
+  assert.equal(r.data.credit_entries.length, 1);
+  assert.ok(!('password' in r.data.account));
+
+  // Delete: needs password and DELETE; afterwards the token and login stop working
+  // and the email can be used again.
+  assert.equal((await call('DELETE', '/api/account', { token: current, body: { password: 'Better#456' } })).status, 400);
+  r = await call('DELETE', '/api/account', { token: current, body: { password: 'Better#456', confirm: 'DELETE' } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await call('GET', '/api/me', { token: current })).status, 401);
+  assert.equal((await login(email, 'Better#456')).status, 401);
+  assert.equal((await call('POST', '/signup', { body: { name: 'Carol again', email, password: 'Secret@123' } })).status, 201);
+});
+
+test('security headers are sent on pages and API responses', opts, async () => {
+  for (const url of ['/Loginpage/index.html', '/health']) {
+    const res = await fetch(base + url);
+    assert.match(res.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  }
+  const api = await fetch(base + '/health');
+  assert.equal(api.headers.get('cache-control'), 'no-store');
+  assert.equal((await fetch(base + '/Profile/profile.html')).status, 200);
 });

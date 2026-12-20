@@ -95,7 +95,7 @@ test('month helpers', () => {
 test('login tokens: valid, tampered and expired', () => {
   initAuth({ AUTH_SECRET: 'x'.repeat(40) });
   const t = signToken({ id: 7, name: 'A', email: 'a@x.io' });
-  assert.deepEqual(verifyToken(t), { id: 7, name: 'A', email: 'a@x.io' });
+  assert.deepEqual(verifyToken(t), { id: 7, name: 'A', email: 'a@x.io', ver: 0 });
   const [payload, sig] = t.split('.');
   const forged = Buffer.from(JSON.stringify({ sub: 1, exp: 9999999999 })).toString('base64url');
   assert.equal(verifyToken(`${forged}.${sig}`), null);

@@ -5,9 +5,7 @@ let teamMembers = [];
 let payrollHistory = [];
 let editingMemberId = null;
 
-const TEAM_BASE_URL = window.location.hostname === 'localhost'
-    ? 'http://localhost:3000'
-    : window.location.origin;
+const TEAM_BASE_URL = window.location.origin;
 
 // Initialization
 

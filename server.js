@@ -4,9 +4,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { createPool } from './lib/db.js';
-import { initAuthWithDatabase, requireAuth } from './lib/auth.js';
+import { initAuthWithDatabase, requireAuth, setAuthPool } from './lib/auth.js';
 import { setupDatabase } from './lib/schema.js';
 import { errorMiddleware } from './lib/http.js';
+import { securityHeaders, requestLogger } from './lib/security.js';
+import { createAccountRouter } from './routes/account.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createFinanceRouter } from './routes/finance.js';
 import { createInvestmentsRouter } from './routes/investments.js';
@@ -25,9 +27,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 
 export function createApp(pool) {
+  setAuthPool(pool);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // correct client IPs behind Render/Railway proxies (login rate limit)
+  app.use(securityHeaders());
+  if (process.env.REQUEST_LOG !== 'false' && process.env.NODE_ENV !== 'test') app.use(requestLogger());
   app.use(express.json({ limit: '1mb' }));
 
   // ---------- Static pages ----------
@@ -35,6 +40,7 @@ export function createApp(pool) {
   const pages = {
     Loginpage: 'index.html', Dashboard: 'dashboard.html', Debts: 'debts.html', Investment: 'Investments.html',
     MoneyTransfer: 'moneytransfer.html', Clients: 'clients.html', Team: 'team.html', Inventory: 'inventory.html', HR: 'hr.html',
+    Profile: 'profile.html',
   };
   // Old links used a capital I; on Linux hosts that file name does not exist.
   // (Express routes ignore case, so compare the exact path.)
@@ -53,6 +59,7 @@ export function createApp(pool) {
   app.get('/team', page('Team'));
   app.get('/inventory', page('Inventory'));
   app.get('/hr', page('HR'));
+  app.get(['/profile', '/account'], page('Profile'));
   app.get('/favicon.ico', (req, res) => res.status(204).end());
   app.get('/.well-known/appspecific/com.chrome.devtools.json', (req, res) => res.status(204).end());
 
@@ -68,6 +75,7 @@ export function createApp(pool) {
   // ---------- API ----------
   const deps = { pool, requireAuth };
   app.use(createAuthRouter(deps));
+  app.use(createAccountRouter(deps));
   app.use(createFinanceRouter(deps));
   app.use(createInvestmentsRouter(deps));
   app.use(createTransfersRouter(deps));

@@ -6,6 +6,13 @@
 // - If the server says the session is no longer valid (401), logs out.
 // - window.PennyAuth.logout() signs out from any page.
 (function () {
+    // Apply the saved (or system) colour theme before the page paints.
+    try {
+        var savedTheme = localStorage.getItem('pennyTheme');
+        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.setAttribute('data-theme', savedTheme || (prefersDark ? 'dark' : 'light'));
+    } catch (e) { /* ignore */ }
+
     var LOGIN_URL = '/Loginpage/index.html';
     var TOKEN_KEY = 'authToken';
     var USER_KEY = 'currentUser';
@@ -84,7 +91,21 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
-    window.PennyAuth = { user: user, token: token, logout: logout, escapeHtml: escapeHtml };
+    // After a password or profile change the server issues a fresh token.
+    function setSession(newUser, newToken) {
+        if (newToken) {
+            token = newToken;
+            window.PennyAuth.token = newToken;
+            try { localStorage.setItem(TOKEN_KEY, newToken); } catch (e) { /* ignore */ }
+        }
+        if (newUser) {
+            user = newUser;
+            window.PennyAuth.user = newUser;
+            try { localStorage.setItem(USER_KEY, JSON.stringify(newUser)); } catch (e) { /* ignore */ }
+        }
+    }
+
+    window.PennyAuth = { user: user, token: token, logout: logout, escapeHtml: escapeHtml, setSession: setSession };
     if (typeof window.escapeHtml !== 'function') window.escapeHtml = escapeHtml;
 
     // Any element marked as a logout button works on every page.

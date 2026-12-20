@@ -3,9 +3,7 @@
 // inject itself into ".navbar-actions" and poll /api/notifications.
 
 (function () {
-    const NOTIF_BASE_URL = window.location.hostname === 'localhost'
-        ? 'http://localhost:3000'
-        : window.location.origin;
+    const NOTIF_BASE_URL = window.location.origin;
 
     function getCurrentUser() {
         try {

@@ -1,0 +1,83 @@
+/* Profile & Security page */
+.profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1.25rem;
+    padding: 0 var(--content-px, 2rem) 2rem;
+}
+
+.profile-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl, 20px);
+    padding: 1.5rem;
+    box-shadow: var(--shadow-sm);
+}
+.profile-card h2 {
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    margin: 0 0 0.35rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+.profile-muted {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 0 0 1rem;
+}
+.profile-card-head {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+.profile-card-head .profile-muted { margin: 0; }
+.profile-avatar-lg {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--bg-card);
+    background: var(--text-primary);
+    flex-shrink: 0;
+}
+
+.password-rules {
+    list-style: none;
+    margin: -0.25rem 0 1rem;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.9rem;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.password-rules li::before { content: '○'; margin-right: 0.35rem; }
+.password-rules li.ok { color: var(--success); }
+.password-rules li.ok::before { content: '●'; }
+
+.data-counts {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.6rem;
+    margin: 0.75rem 0 1rem;
+}
+.data-counts div {
+    background: var(--bg-subtle);
+    border-radius: var(--radius-md, 10px);
+    padding: 0.6rem 0.8rem;
+}
+.data-counts dt { font-size: 12px; color: var(--text-muted); }
+.data-counts dd { margin: 0.15rem 0 0; font-size: 1.15rem; font-weight: 700; color: var(--text-primary); }
+
+.danger-zone { border-color: var(--danger-100, #fee2e2); }
+.danger-zone h2 { color: var(--danger); }
+
+.btn.is-busy { opacity: 0.6; pointer-events: none; }

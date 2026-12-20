@@ -1,9 +1,7 @@
 //------------------------------------------------------------------------------
 //<!-- Add these before your script.js file -->
 
-const BASE_URL = window.location.hostname === "localhost"
-  ? "http://localhost:3000"
-  : window.location.origin;
+const BASE_URL = window.location.origin;
 
 //------------------------------------------------------------------------------
 

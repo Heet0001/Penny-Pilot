@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(100) NOT NULL,
     email VARCHAR(100) NOT NULL UNIQUE,
     password VARCHAR(100) NOT NULL,                 -- bcrypt hash
+    token_version INT NOT NULL DEFAULT 0,           -- bumped to log out every session
+    deleted_at DATETIME NULL,                       -- set when the account is deleted
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );

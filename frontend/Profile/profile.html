@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!-- Login check + adds the login token to API requests. Must load first. -->
+    <script src="../utils/auth.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profile &amp; Security · Penny Pilot</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/toastify-js/src/toastify.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/toastify-js"></script>
+
+    <link rel="stylesheet" href="../utils/theme.css">
+    <link rel="stylesheet" href="profile.css">
+    <script src="../utils/layout.js" defer></script>
+</head>
+<body>
+    <aside class="sidebar"></aside>
+
+    <div class="main-content">
+        <div class="static-content">
+            <div class="navbar">
+                <div class="page-header">
+                    <h1 class="page-title">Profile &amp; Security</h1>
+                    <p class="page-subtitle">Your account details, password, sessions and data</p>
+                </div>
+                <div class="navbar-actions">
+                    <div class="user-profile">
+                        <div class="user-avatar" id="profile-icon"></div>
+                        <div class="user-tooltip" id="username-tooltip"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="profile-grid">
+                <!-- Profile -->
+                <section class="profile-card" aria-labelledby="profile-title">
+                    <div class="profile-card-head">
+                        <div class="profile-avatar-lg" id="profile-avatar-lg" aria-hidden="true"></div>
+                        <div>
+                            <h2 id="profile-title">Profile</h2>
+                            <p class="profile-muted" id="member-since"></p>
+                        </div>
+                    </div>
+                    <form id="profile-form" novalidate>
+                        <div class="form-group">
+                            <label for="profile-name">Name</label>
+                            <input id="profile-name" type="text" maxlength="100" autocomplete="name" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="profile-email">Email (used to sign in)</label>
+                            <input id="profile-email" type="email" maxlength="100" autocomplete="email" required>
+                        </div>
+                        <div class="form-group" id="email-password-group" hidden>
+                            <label for="profile-current-password">Current password (needed to change your email)</label>
+                            <input id="profile-current-password" type="password" autocomplete="current-password">
+                        </div>
+                        <button type="submit" class="btn btn-primary"><i class="fas fa-floppy-disk"></i> Save profile</button>
+                    </form>
+                </section>
+
+                <!-- Password -->
+                <section class="profile-card" aria-labelledby="password-title">
+                    <h2 id="password-title"><i class="fas fa-key"></i> Change password</h2>
+                    <p class="profile-muted">Changing your password signs you out on every other device.</p>
+                    <form id="password-form" novalidate>
+                        <div class="form-group">
+                            <label for="current-password">Current password</label>
+                            <input id="current-password" type="password" autocomplete="current-password" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="new-password">New password</label>
+                            <input id="new-password" type="password" autocomplete="new-password" required aria-describedby="password-rules">
+                        </div>
+                        <ul class="password-rules" id="password-rules" aria-live="polite">
+                            <li data-rule="length">8 to 72 characters</li>
+                            <li data-rule="upper">An uppercase letter</li>
+                            <li data-rule="digits">At least 3 numbers</li>
+                            <li data-rule="symbol">A symbol (e.g. @ # !)</li>
+                        </ul>
+                        <div class="form-group">
+                            <label for="confirm-password">Confirm new password</label>
+                            <input id="confirm-password" type="password" autocomplete="new-password" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary"><i class="fas fa-lock"></i> Change password</button>
+                    </form>
+                </section>
+
+                <!-- Sessions -->
+                <section class="profile-card" aria-labelledby="sessions-title">
+                    <h2 id="sessions-title"><i class="fas fa-display"></i> Signed-in devices</h2>
+                    <p class="profile-muted">Lost a phone or used a shared computer? Sign out everywhere else. You stay signed in here.</p>
+                    <button type="button" class="btn btn-secondary" id="logout-everywhere"><i class="fas fa-right-from-bracket"></i> Sign out all other devices</button>
+                </section>
+
+                <!-- Data -->
+                <section class="profile-card" aria-labelledby="data-title">
+                    <h2 id="data-title"><i class="fas fa-database"></i> Your data</h2>
+                    <dl class="data-counts" id="data-counts"></dl>
+                    <p class="profile-muted">Download everything Penny Pilot stores about you as a JSON file.</p>
+                    <button type="button" class="btn btn-secondary" id="export-data"><i class="fas fa-download"></i> Download my data</button>
+                </section>
+
+                <!-- Danger zone -->
+                <section class="profile-card danger-zone" aria-labelledby="delete-title">
+                    <h2 id="delete-title"><i class="fas fa-triangle-exclamation"></i> Delete account</h2>
+                    <p class="profile-muted">This permanently deletes your wallet, transactions, debts, investments, clients, team and inventory. It cannot be undone. Download your data first if you need it.</p>
+                    <form id="delete-form" novalidate>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="delete-password">Password</label>
+                                <input id="delete-password" type="password" autocomplete="current-password" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="delete-confirm">Type DELETE to confirm</label>
+                                <input id="delete-confirm" type="text" autocomplete="off" required>
+                            </div>
+                        </div>
+                        <button type="submit" class="btn btn-danger"><i class="fas fa-trash"></i> Delete my account</button>
+                    </form>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <script src="../utils/toastify-utils.js"></script>
+    <script src="../utils/notifications-widget.js"></script>
+    <script src="profile.js"></script>
+</body>
+</html>
